@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 APP_NAME: str = "KaraokeManager"
-APP_VERSION: str = "3.0.1"
+APP_VERSION: str = "3.0.2"
 
 
 def _install_dir() -> Path:

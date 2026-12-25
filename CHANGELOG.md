@@ -3,7 +3,13 @@
 Lavoro sulla copia locale. Ogni versione elenca cosa è stato aggiornato, aggiunto o corretto
 rispetto alla precedente. La pubblicazione su GitHub avviene solo quando viene chiesta.
 
-La versione 3.0.1 è la release corrente.
+La versione 3.0.2 è la release corrente.
+
+## 3.0.2
+
+- Corretto l'audio a tonalità originale: Rubber Band resta spento finché non si cambia il tono, così la voce non viene rielaborata.
+- Corretto il secondo schermo: usa la decodifica hardware e, se il brano è già caricato, salta al punto giusto invece di restare indietro. Prima, su questo portatile, il video TV si bloccava e poi saltava anche di decine di secondi.
+- Aggiornato il cambio di tono: il filtro si ricostruisce ancora, perché mpv non accetta il cambio al volo, ma parte solo quando il tono non è zero e il secondo schermo non occupa più il processore in software.
 
 ## 3.0.1
 

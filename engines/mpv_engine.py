@@ -40,6 +40,13 @@ def semitone_ratio(steps: int) -> float:
     return 2.0 ** (steps / 12.0)
 
 
+def pitch_filter(steps: int) -> str:
+    """Filtro Rubber Band per `steps` semitoni. A zero il filtro è spento."""
+    if steps == 0:
+        return ""
+    return _PITCH_AF.format(scale=semitone_ratio(steps))
+
+
 def loadfile_command(path: str, start_time: float) -> tuple[object, ...]:
     """Argomenti IPC di loadfile.
 
@@ -49,16 +56,6 @@ def loadfile_command(path: str, start_time: float) -> tuple[object, ...]:
     if start_time > 0.2:
         return ("loadfile", path, "replace", -1, f"start={start_time:.3f}")
     return ("loadfile", path, "replace")
-
-
-def _lower_priority(pid: int) -> None:
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.OpenProcess.restype = ctypes.c_void_p
-    handle = kernel.OpenProcess(0x0200, False, pid)
-    if not handle:
-        return
-    kernel.SetPriorityClass(handle, 0x00004000)
-    kernel.CloseHandle(handle)
 
 
 class _Pipe:
@@ -181,7 +178,7 @@ class MpvEngine:
 
     def clone(self) -> "MpvEngine":
         """Secondo video senza audio, collegato all'orologio di questo lettore."""
-        secondary = MpvEngine("--no-audio", "--hwdec=no")
+        secondary = MpvEngine("--no-audio")
         secondary._leader = self
         secondary._drift_timer.start()
         return secondary
@@ -208,7 +205,7 @@ class MpvEngine:
         """Sposta il tono di `steps` semitoni rispetto all'originale, fra -5 e +5."""
         self._semitones = max(-5, min(5, int(steps)))
         if self._pitch and self._pipe is not None:
-            self._command("set_property", "af", self._filter(), timeout=0.6)
+            self._apply_pitch(timeout=1.5)
 
     def semitones(self) -> int:
         return self._semitones
@@ -240,7 +237,8 @@ class MpvEngine:
         self._hold_until = time.monotonic() + 2.5
         self._drift_hits = 0
         if same_file:
-            logger.info("Secondo schermo già sul brano, niente ricarica: %s", self._role)
+            logger.info("Secondo schermo già sul brano, salto a %.3f: %s", start_time, self._role)
+            self.seek(start_time)
             return
         reply = self._command(*loadfile_command(path_or_url, start_time), timeout=2.0)
         if reply is None or reply.get("error") not in (None, "success"):
@@ -251,7 +249,7 @@ class MpvEngine:
         self._paused = False
         self._command("set_property", "audio-files", [audio_url] if audio_url else [], timeout=1.5)
         if self._pitch:
-            self._command("set_property", "af", self._filter(), timeout=1.5)
+            self._apply_pitch(timeout=1.5)
         self._command("set_property", "mute", self._muted, timeout=1.5)
         self._command("set_property", "volume", self._volume, timeout=1.5)
         logger.info("mpv carica %s (start=%.3f, ruolo=%s)", path_or_url, start_time, self._role)
@@ -354,7 +352,11 @@ class MpvEngine:
         cls._alive.clear()
 
     def _filter(self) -> str:
-        return _PITCH_AF.format(scale=semitone_ratio(self._semitones))
+        return pitch_filter(self._semitones)
+
+    def _apply_pitch(self, timeout: float) -> None:
+        """Accende Rubber Band solo fuori dalla tonalità originale."""
+        self._command("set_property", "af", self._filter(), timeout=timeout)
 
     def _ensure_process(self, hwnd: int | None) -> None:
         if self._proc is not None and self._proc.poll() is None:
@@ -388,7 +390,7 @@ class MpvEngine:
         if self._no_video:
             args.append("--no-video")
         else:
-            hwdec = "no" if self._hwdec_no or self._no_audio else "auto"
+            hwdec = "no" if self._hwdec_no else "auto"
             args.extend(
                 [
                     "--vo=gpu",
@@ -399,8 +401,9 @@ class MpvEngine:
             )
         if self._no_audio:
             args.append("--no-audio")
-        if self._pitch:
-            args.append(f"--af={self._filter()}")
+        pitch = self._filter() if self._pitch else ""
+        if pitch:
+            args.append(f"--af={pitch}")
         self._proc = subprocess.Popen(
             args,
             stdout=subprocess.DEVNULL,
@@ -414,8 +417,6 @@ class MpvEngine:
             self._proc = None
             raise
         self._hwnd = hwnd
-        if self._no_audio and self._proc.pid:
-            _lower_priority(self._proc.pid)
         logger.info("mpv avviato, ruolo %s", self._role)
 
     def _command(self, *args: object, timeout: float = 0.5) -> dict | None:

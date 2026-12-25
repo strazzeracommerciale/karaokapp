@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from PyQt6.QtWidgets import QApplication
 
-from engines.mpv_engine import MpvEngine, loadfile_command, semitone_ratio
+from engines.mpv_engine import MpvEngine, loadfile_command, pitch_filter, semitone_ratio
 
 _app = QApplication.instance() or QApplication([])
 
@@ -18,6 +18,14 @@ def test_semitone_ratio_matches_equal_temperament() -> None:
     assert abs(semitone_ratio(1) - 2 ** (1 / 12)) < 1e-12
     assert abs(semitone_ratio(-5) - 2 ** (-5 / 12)) < 1e-12
     assert abs(semitone_ratio(5) - 2 ** (5 / 12)) < 1e-12
+
+
+def test_pitch_filter_is_off_at_original_key() -> None:
+    """A zero semitoni l'audio non passa da Rubber Band."""
+    assert pitch_filter(0) == ""
+    shifted = pitch_filter(1)
+    assert "rubberband" in shifted
+    assert "pitch-scale=1.059463094359" in shifted
 
 
 def test_start_offset_is_passed_as_mpv_option() -> None:
@@ -64,6 +72,7 @@ def test_engine_exposes_the_player_api() -> None:
 
 if __name__ == "__main__":
     test_semitone_ratio_matches_equal_temperament()
+    test_pitch_filter_is_off_at_original_key()
     test_start_offset_is_passed_as_mpv_option()
     test_engine_exposes_the_player_api()
     print("ok")
