@@ -13,6 +13,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 
 from engines.vlc_engine import VlcEngine
 from engines.ytdlp_engine import YtdlpEngine
+from services.youtube_resolve import YoutubeResolveWorker
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,8 @@ class PlayerService(QObject):
         self._secondary_active = False
         self._volume = 100
         self._last_resolve_error = ""
+        self._play_token = 0
+        self._resolve_workers: list[YoutubeResolveWorker] = []
         self._vlc.set_position_callback(self._on_position_changed)
         self._vlc.set_end_callback(self._on_playback_ended)
 
@@ -49,31 +52,34 @@ class PlayerService(QObject):
 
         Accetta argomenti extra (es. pitch/tempo) per compatibilità con i chiamanti,
         ma li ignora: pitch e tempo non sono più supportati.
+        Se serve risolvere uno stream YouTube, lo fa in background.
         """
-        path, audio_url = self._resolve_playback(track)
-        if not path:
-            logger.error("Track senza path o stream_url: %s", track.get("title"))
-            self.track_failed.emit(track, self._resolve_failure_reason(track))
+        self._play_token += 1
+        token = self._play_token
+        path, audio_url = self._local_or_cached_playback(track)
+        if path:
+            self._begin_playback(track, path, audio_url)
             return
-
-        start_time = 0.0
-        if path == track.get("local_path"):
-            start_time = float(track.get("start_offset_sec") or 0.0)
-
-        self.stop()
-        self._current_track = track
-        self._current_path = path
-        self._vlc.set_end_callback(self._on_playback_ended)
-        self._vlc.set_mute(False)
-        self._vlc.load(path, start_time=start_time, audio_url=audio_url)
-        self._vlc.play()
-        self._vlc.set_mute(False)
-        self._vlc.set_volume(self._volume)
-        if self._vlc2 is not None and self._secondary_active:
-            self._vlc2.load(path, start_time=start_time)
-            self._vlc2.play()
-        self.track_started.emit(track)
-        logger.info("Riproduzione avviata: %s", track.get("title"))
+        if track.get("source") == "youtube" and self._ytdlp is not None:
+            youtube_id = track.get("youtube_id", "")
+            logger.info("Risoluzione stream URL per %s", youtube_id)
+            worker = YoutubeResolveWorker(self._ytdlp, youtube_id, token)
+            worker.succeeded.connect(
+                lambda current, resolved, audio, item=track: self._on_stream_resolved(
+                    current, item, resolved, audio
+                )
+            )
+            worker.failed.connect(
+                lambda current, detail, item=track: self._on_stream_failed(
+                    current, item, detail
+                )
+            )
+            worker.finished.connect(lambda current=worker: self._drop_resolve_worker(current))
+            self._resolve_workers.append(worker)
+            worker.start()
+            return
+        logger.error("Track senza path o stream_url: %s", track.get("title"))
+        self.track_failed.emit(track, self._resolve_failure_reason(track))
 
     def bind_secondary_output(self, widget: object) -> None:
         """(Ri)collega l'output video del deck secondario al widget HDMI.
@@ -99,28 +105,64 @@ class PlayerService(QObject):
             self._vlc2.stop()
             return
         if self._current_path and self._vlc.is_playing():
-            self._vlc2.load(self._current_path)
+            start_time = max(0.0, self._vlc.get_time() / 1000.0)
+            self._vlc2.load(self._current_path, start_time=start_time)
             self._vlc2.play()
-            self._vlc2.seek(self._vlc.get_time() / 1000.0)
 
-    def _resolve_playback(self, track: dict) -> tuple[str, str | None]:
-        """File locale, oppure URL video e eventuale URL audio separato."""
+    def _local_or_cached_playback(self, track: dict) -> tuple[str, str | None]:
+        """File locale, oppure URL già noto. Lo stream YouTube si risolve dopo."""
         local_path = track.get("local_path", "")
         if local_path and Path(local_path).exists():
             return local_path, None
         stream_url = track.get("stream_url", "") or ""
         if stream_url:
             return stream_url, track.get("audio_url") or None
-        if track.get("source") == "youtube" and self._ytdlp is not None:
-            youtube_id = track.get("youtube_id", "")
-            logger.info("Risoluzione stream URL per %s", youtube_id)
-            try:
-                return self._ytdlp.resolve_stream(youtube_id)
-            except Exception as exc:  # noqa: BLE001 - errore di rete, log e abort
-                logger.error("Stream URL non risolvibile: %s", exc)
-                self._last_resolve_error = str(exc)
-                return "", None
         return "", None
+
+    def _begin_playback(self, track: dict, path: str, audio_url: str | None) -> None:
+        """Avvia il file o lo stream già risolto sui monitor attivi."""
+        start_time = 0.0
+        if path == track.get("local_path"):
+            start_time = float(track.get("start_offset_sec") or 0.0)
+
+        self.stop()
+        self._current_track = track
+        self._current_path = path
+        self._vlc.set_end_callback(self._on_playback_ended)
+        self._vlc.set_mute(False)
+        self._vlc.load(path, start_time=start_time, audio_url=audio_url)
+        self._vlc.play()
+        self._vlc.set_mute(False)
+        self._vlc.set_volume(self._volume)
+        if self._vlc2 is not None and self._secondary_active:
+            self._vlc2.load(path, start_time=start_time)
+            self._vlc2.play()
+        self.track_started.emit(track)
+        logger.info("Riproduzione avviata: %s", track.get("title"))
+
+    def _on_stream_resolved(
+        self, token: int, track: dict, path: str, audio_url: object
+    ) -> None:
+        """Avvia la riproduzione se la risoluzione YouTube è ancora quella richiesta."""
+        if token != self._play_token:
+            return
+        if not path:
+            self._last_resolve_error = "Nessuno stream URL"
+            self.track_failed.emit(track, self._resolve_failure_reason(track))
+            return
+        audio = audio_url if isinstance(audio_url, str) and audio_url else None
+        self._begin_playback(track, path, audio)
+
+    def _on_stream_failed(self, token: int, track: dict, detail: str) -> None:
+        """Segnala il fallimento solo se la richiesta non è stata sostituita."""
+        if token != self._play_token:
+            return
+        self._last_resolve_error = detail
+        self.track_failed.emit(track, self._resolve_failure_reason(track))
+
+    def _drop_resolve_worker(self, worker: YoutubeResolveWorker) -> None:
+        """Toglie dalla lista un worker di risoluzione terminato."""
+        self._resolve_workers = [item for item in self._resolve_workers if item is not worker]
 
     def _resolve_failure_reason(self, track: dict) -> str:
         """Messaggio d'errore leggibile quando la riproduzione non parte."""
@@ -149,6 +191,7 @@ class PlayerService(QObject):
 
     def stop(self) -> None:
         """Ferma la riproduzione corrente su entrambi i monitor."""
+        self._play_token += 1
         self._vlc.set_end_callback(None)
         self._vlc.stop()
         if self._vlc2 is not None:
@@ -168,10 +211,15 @@ class PlayerService(QObject):
         self._vlc.set_mute(False)
         self._vlc.set_volume(self._volume)
 
-    def set_semitones(self, steps: int) -> None:
-        """Sposta il tono del brano, se il motore lo supporta."""
+    def set_semitones(self, steps: int) -> bool:
+        """Sposta il tono del brano, se il motore lo supporta.
+
+        Restituisce True se il motore ha accettato il nuovo valore.
+        """
         if hasattr(self._vlc, "set_semitones"):
-            self._vlc.set_semitones(steps)
+            result = self._vlc.set_semitones(steps)
+            return True if result is None else bool(result)
+        return False
 
     def semitones(self) -> int:
         """Semitoni correnti rispetto all'originale, oppure 0."""

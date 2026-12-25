@@ -3,6 +3,7 @@
 Il processo non viene chiuso quando si spegne il monitor esterno: resta in pausa
 nel widget nascosto e, alla riaccensione, fa un solo salto alla posizione del
 brano. Il tono (Rubber Band, da -5 a +5) vive sul lettore che ha l'audio.
+La posizione viene letta da un thread dedicato: la UI usa l'ultimo valore valido.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import ctypes
 import json
 import logging
 import subprocess
+import threading
 import time
 from collections.abc import Callable
 from ctypes import wintypes
@@ -25,6 +27,12 @@ logger = logging.getLogger(__name__)
 
 DRIFT_LIMIT = 0.15
 _PITCH_AF = "@rb:rubberband=pitch-scale={scale:.12f}:formant=preserved:engine=faster"
+_PIPE_OPEN_ATTEMPTS = 80
+_PIPE_OPEN_WAIT_SEC = 0.05
+_PIPE_READ_WAIT_SEC = 0.01
+_GENERIC_READ_WRITE = 0xC0000000
+_OPEN_EXISTING = 3
+_FILE_FLAG_OVERLAPPED = 0x80
 
 
 def mpv_executable() -> Path:
@@ -59,44 +67,96 @@ def loadfile_command(path: str, start_time: float) -> tuple[object, ...]:
 
 
 class _Pipe:
+    """Canale named pipe verso mpv, protetto da un lock."""
+
     def __init__(self, name: str) -> None:
         self.kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        self.kernel.CreateFileW.argtypes = [
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.LPVOID,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        ]
         self.kernel.CreateFileW.restype = ctypes.c_void_p
+        self.kernel.WriteFile.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            wintypes.LPVOID,
+        ]
+        self.kernel.WriteFile.restype = wintypes.BOOL
+        self.kernel.ReadFile.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD),
+            wintypes.LPVOID,
+        ]
+        self.kernel.ReadFile.restype = wintypes.BOOL
+        self.kernel.PeekNamedPipe.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            ctypes.POINTER(wintypes.DWORD),
+            ctypes.c_void_p,
+        ]
+        self.kernel.PeekNamedPipe.restype = wintypes.BOOL
+        self.kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+        self.kernel.CloseHandle.restype = wintypes.BOOL
         self.handle = None
+        self._lock = threading.Lock()
         last_error = 0
-        for _ in range(80):
-            handle = self.kernel.CreateFileW(name, 0xC0000000, 0, None, 3, 0x80, None)
+        for _ in range(_PIPE_OPEN_ATTEMPTS):
+            handle = self.kernel.CreateFileW(
+                name,
+                _GENERIC_READ_WRITE,
+                0,
+                None,
+                _OPEN_EXISTING,
+                _FILE_FLAG_OVERLAPPED,
+                None,
+            )
             invalid = ctypes.c_void_p(-1).value
             if handle and handle != invalid:
                 self.handle = handle
                 break
             last_error = ctypes.get_last_error()
-            time.sleep(0.05)
+            time.sleep(_PIPE_OPEN_WAIT_SEC)
         if not self.handle:
             raise RuntimeError(f"canale mpv non aperto, errore {last_error}")
         self.request_id = 0
         self.buffer = b""
 
     def call(self, *args: object, timeout: float = 0.8) -> dict:
-        self.request_id += 1
-        payload = (
-            json.dumps({"command": list(args), "request_id": self.request_id}).encode("utf-8")
-            + b"\n"
-        )
-        written = wintypes.DWORD()
-        outgoing = ctypes.create_string_buffer(payload)
-        ok = self.kernel.WriteFile(
-            self.handle, outgoing, len(payload), ctypes.byref(written), None
-        )
-        if not ok:
-            raise RuntimeError(f"scrittura verso mpv fallita, errore {ctypes.get_last_error()}")
-        deadline = time.perf_counter() + timeout
-        while time.perf_counter() < deadline:
-            for message in self._drain():
-                if message.get("request_id") == self.request_id:
-                    return message
-            time.sleep(0.01)
-        raise TimeoutError(args)
+        """Invia un comando e attende la risposta con lo stesso request_id."""
+        with self._lock:
+            self.request_id += 1
+            request_id = self.request_id
+            payload = (
+                json.dumps({"command": list(args), "request_id": request_id}).encode("utf-8")
+                + b"\n"
+            )
+            written = wintypes.DWORD()
+            outgoing = ctypes.create_string_buffer(payload)
+            ok = self.kernel.WriteFile(
+                self.handle, outgoing, len(payload), ctypes.byref(written), None
+            )
+            if not ok:
+                raise RuntimeError(
+                    f"scrittura verso mpv fallita, errore {ctypes.get_last_error()}"
+                )
+            deadline = time.perf_counter() + timeout
+            while time.perf_counter() < deadline:
+                for message in self._drain():
+                    if message.get("request_id") == request_id:
+                        return message
+                time.sleep(_PIPE_READ_WAIT_SEC)
+            raise TimeoutError(args)
 
     def _drain(self) -> list[dict]:
         available = wintypes.DWORD()
@@ -119,9 +179,11 @@ class _Pipe:
         return messages
 
     def close(self) -> None:
-        if self.handle:
-            self.kernel.CloseHandle(self.handle)
-            self.handle = None
+        """Chiude l'handle del canale."""
+        with self._lock:
+            if self.handle:
+                self.kernel.CloseHandle(self.handle)
+                self.handle = None
 
 
 class MpvEngine:
@@ -146,7 +208,9 @@ class MpvEngine:
             role = "video"
         MpvEngine._role_seq += 1
         self._role = f"{role}-{MpvEngine._role_seq}"
-        self._pipe_name = rf"\\.\pipe\mpv-app-{ctypes.windll.kernel32.GetCurrentProcessId()}-{self._role}"
+        self._pipe_name = (
+            rf"\\.\pipe\mpv-app-{ctypes.windll.kernel32.GetCurrentProcessId()}-{self._role}"
+        )
         self._proc: subprocess.Popen[bytes] | None = None
         self._pipe: _Pipe | None = None
         self._hwnd: int | None = None
@@ -168,11 +232,17 @@ class MpvEngine:
         self._ready_at = 0.0
         self._drift_hits = 0
         self._resyncs = 0
+        self._cache_lock = threading.Lock()
+        self._cached_time: float | None = None
+        self._cached_duration: float | None = None
+        self._cached_eof = False
+        self._poll_stop = threading.Event()
+        self._poller: threading.Thread | None = None
         self._position_timer = QTimer()
-        self._position_timer.setInterval(500)
+        self._position_timer.setInterval(config.MPV_UI_POSITION_MS)
         self._position_timer.timeout.connect(self._emit_position)
         self._drift_timer = QTimer()
-        self._drift_timer.setInterval(500)
+        self._drift_timer.setInterval(config.MPV_UI_POSITION_MS)
         self._drift_timer.timeout.connect(self._correct_drift)
         MpvEngine._alive.append(self)
 
@@ -180,7 +250,6 @@ class MpvEngine:
         """Secondo video senza audio, collegato all'orologio di questo lettore."""
         secondary = MpvEngine("--no-audio")
         secondary._leader = self
-        secondary._drift_timer.start()
         return secondary
 
     def set_output_widget(self, widget: QWidget) -> None:
@@ -201,11 +270,25 @@ class MpvEngine:
         if callback is not None:
             self._position_timer.start()
 
-    def set_semitones(self, steps: int) -> None:
-        """Sposta il tono di `steps` semitoni rispetto all'originale, fra -5 e +5."""
-        self._semitones = max(-5, min(5, int(steps)))
-        if self._pitch and self._pipe is not None:
-            self._apply_pitch(timeout=1.5)
+    def set_semitones(self, steps: int) -> bool:
+        """Sposta il tono di `steps` semitoni rispetto all'originale, fra -5 e +5.
+
+        Restituisce True se mpv ha accettato il filtro, o se il processo non è ancora
+        avviato e il valore verrà applicato al caricamento.
+        """
+        target = max(-5, min(5, int(steps)))
+        if not self._pitch:
+            self._semitones = target
+            return True
+        if self._pipe is None:
+            self._semitones = target
+            return True
+        previous = self._semitones
+        self._semitones = target
+        if self._apply_pitch(timeout=1.5):
+            return True
+        self._semitones = previous
+        return False
 
     def semitones(self) -> int:
         return self._semitones
@@ -236,9 +319,12 @@ class MpvEngine:
         self._ready_at = time.monotonic() + 1.5
         self._hold_until = time.monotonic() + 2.5
         self._drift_hits = 0
+        self._reset_cache(start_time)
         if same_file:
             logger.info("Secondo schermo già sul brano, salto a %.3f: %s", start_time, self._role)
             self.seek(start_time)
+            if self._leader is not None and not self._drift_timer.isActive():
+                self._drift_timer.start()
             return
         reply = self._command(*loadfile_command(path_or_url, start_time), timeout=2.0)
         if reply is None or reply.get("error") not in (None, "success"):
@@ -252,6 +338,8 @@ class MpvEngine:
             self._apply_pitch(timeout=1.5)
         self._command("set_property", "mute", self._muted, timeout=1.5)
         self._command("set_property", "volume", self._volume, timeout=1.5)
+        if self._leader is not None and not self._drift_timer.isActive():
+            self._drift_timer.start()
         logger.info("mpv carica %s (start=%.3f, ruolo=%s)", path_or_url, start_time, self._role)
 
     def play(self) -> None:
@@ -261,6 +349,8 @@ class MpvEngine:
         self._command("set_property", "pause", False)
         if self._position_callback is not None or self._end_callback is not None:
             self._position_timer.start()
+        if self._leader is not None and self._has_media and not self._drift_timer.isActive():
+            self._drift_timer.start()
 
     def pause(self) -> None:
         self._paused = True
@@ -278,17 +368,23 @@ class MpvEngine:
         if self._no_audio:
             self._held = True
             self._drift_hits = 0
+            self._drift_timer.stop()
             self._command("set_property", "pause", True)
             return
         self._held = False
         self._has_media = False
+        self._reset_cache(0.0)
         self._command("stop")
 
     def seek(self, seconds: float) -> None:
         mode = "absolute+exact" if self._no_audio else "absolute"
         self._eof = False
         self._eof_sent = False
-        self._command("seek", max(0.0, float(seconds)), mode, timeout=0.8)
+        target = max(0.0, float(seconds))
+        self._command("seek", target, mode, timeout=0.8)
+        with self._cache_lock:
+            self._cached_time = target
+            self._cached_eof = False
         if self._no_audio:
             self._drift_hits = 0
             self._hold_until = time.monotonic() + 2.5
@@ -311,15 +407,17 @@ class MpvEngine:
         return max(0.0, min(1.0, (self.get_time() / 1000.0) / duration))
 
     def get_time(self) -> int:
-        value = self._get("time-pos")
-        if isinstance(value, (int, float)) and value >= 0:
-            return int(float(value) * 1000)
+        """Millisecondi correnti. Se mpv non risponde, resta l'ultimo valore valido."""
+        with self._cache_lock:
+            if self._cached_time is not None and self._cached_time >= 0:
+                return int(self._cached_time * 1000)
         return 0
 
     def get_duration(self) -> float:
-        value = self._get("duration")
-        if isinstance(value, (int, float)) and value > 0:
-            return float(value)
+        """Durata in secondi. Se mpv non risponde, resta l'ultima durata valida."""
+        with self._cache_lock:
+            if self._cached_duration is not None and self._cached_duration > 0:
+                return self._cached_duration
         return 0.0
 
     def is_playing(self) -> bool:
@@ -332,11 +430,12 @@ class MpvEngine:
         self._pipe = None
         self._position_timer.stop()
         self._drift_timer.stop()
+        self._stop_poller()
         if pipe is not None:
             try:
                 pipe.call("quit", timeout=0.3)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Chiusura mpv %s: %s", self._role, exc)
             pipe.close()
         if proc is not None and proc.poll() is None:
             proc.terminate()
@@ -354,9 +453,10 @@ class MpvEngine:
     def _filter(self) -> str:
         return pitch_filter(self._semitones)
 
-    def _apply_pitch(self, timeout: float) -> None:
+    def _apply_pitch(self, timeout: float) -> bool:
         """Accende Rubber Band solo fuori dalla tonalità originale."""
-        self._command("set_property", "af", self._filter(), timeout=timeout)
+        reply = self._command("set_property", "af", self._filter(), timeout=timeout)
+        return reply is not None and reply.get("error") in (None, "success")
 
     def _ensure_process(self, hwnd: int | None) -> None:
         if self._proc is not None and self._proc.poll() is None:
@@ -366,6 +466,10 @@ class MpvEngine:
             return
         if not self._no_video and not hwnd:
             return
+        self._stop_poller()
+        if self._pipe is not None:
+            self._pipe.close()
+            self._pipe = None
         mpv_bin = mpv_executable()
         log_dir = config.LOG_PATH.parent
         log_dir.mkdir(exist_ok=True)
@@ -401,6 +505,8 @@ class MpvEngine:
             )
         if self._no_audio:
             args.append("--no-audio")
+        else:
+            args.append(f"--audio-buffer={config.MPV_AUDIO_BUFFER_SEC}")
         pitch = self._filter() if self._pitch else ""
         if pitch:
             args.append(f"--af={pitch}")
@@ -417,6 +523,7 @@ class MpvEngine:
             self._proc = None
             raise
         self._hwnd = hwnd
+        self._start_poller()
         logger.info("mpv avviato, ruolo %s", self._role)
 
     def _command(self, *args: object, timeout: float = 0.5) -> dict | None:
@@ -435,12 +542,53 @@ class MpvEngine:
             return None
         return reply.get("data")
 
-    def _emit_position(self) -> None:
-        if self._pipe is None or self._held:
-            return
+    def _reset_cache(self, start_time: float) -> None:
+        with self._cache_lock:
+            self._cached_time = max(0.0, float(start_time))
+            self._cached_duration = None
+            self._cached_eof = False
+
+    def _start_poller(self) -> None:
+        self._stop_poller()
+        self._poll_stop = threading.Event()
+        self._poller = threading.Thread(
+            target=self._poll_loop,
+            name=f"mpv-cache-{self._role}",
+            daemon=True,
+        )
+        self._poller.start()
+
+    def _stop_poller(self) -> None:
+        self._poll_stop.set()
+        poller = self._poller
+        self._poller = None
+        if poller is not None and poller.is_alive() and poller is not threading.current_thread():
+            poller.join(timeout=1.0)
+
+    def _poll_loop(self) -> None:
+        while not self._poll_stop.wait(config.MPV_CACHE_POLL_SEC):
+            if self._pipe is None or self._held:
+                continue
+            self._refresh_cache()
+
+    def _refresh_cache(self) -> None:
         position = self._get("time-pos")
         duration = self._get("duration")
         eof = self._get("eof-reached") is True
+        with self._cache_lock:
+            if isinstance(position, (int, float)) and position >= 0:
+                self._cached_time = float(position)
+            if isinstance(duration, (int, float)) and duration > 0:
+                self._cached_duration = float(duration)
+            self._cached_eof = eof
+
+    def _emit_position(self) -> None:
+        if self._pipe is None or self._held:
+            return
+        with self._cache_lock:
+            position = self._cached_time
+            duration = self._cached_duration
+            eof = self._cached_eof
         if eof and not self._eof:
             self._eof = True
             self._paused = True
@@ -465,8 +613,10 @@ class MpvEngine:
         now = time.monotonic()
         if now < self._hold_until or now < self._ready_at:
             return
-        here = self._get("time-pos")
-        there = leader._get("time-pos")
+        with self._cache_lock:
+            here = self._cached_time
+        with leader._cache_lock:
+            there = leader._cached_time
         if not isinstance(here, (int, float)) or not isinstance(there, (int, float)):
             return
         gap = float(there) - float(here)

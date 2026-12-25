@@ -3,28 +3,38 @@
 import logging
 import shutil
 import sqlite3
+import threading
 from pathlib import Path
 
 import config
 
 logger = logging.getLogger(__name__)
 
-_conn: sqlite3.Connection | None = None
+_local = threading.local()
+_connections: list[sqlite3.Connection] = []
+_connections_lock = threading.Lock()
 
 _TRACK_TYPE_BACKUP_NAME = "karaoke_backup_pre_tracktype.db"
 
 
 def get_conn() -> sqlite3.Connection:
-    """Restituisce la connessione SQLite singleton del processo."""
-    global _conn
-    if _conn is None:
+    """Restituisce la connessione SQLite del thread corrente.
+
+    Ogni thread apre la propria connessione. WAL consente letture concorrenti
+    senza condividere lo stesso oggetto sqlite3 tra UI e worker.
+    """
+    conn = getattr(_local, "conn", None)
+    if conn is None:
         config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-        _conn = sqlite3.connect(config.DB_PATH, check_same_thread=False)
-        _conn.row_factory = sqlite3.Row
-        _conn.execute("PRAGMA journal_mode=WAL")
-        _conn.execute("PRAGMA foreign_keys=ON")
+        conn = sqlite3.connect(config.DB_PATH, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA foreign_keys=ON")
+        _local.conn = conn
+        with _connections_lock:
+            _connections.append(conn)
         logger.debug("Connessione SQLite aperta: %s", config.DB_PATH)
-    return _conn
+    return conn
 
 
 def _bootstrap_artist_registry(conn: sqlite3.Connection) -> None:
@@ -125,9 +135,15 @@ def _ensure_column(
 
 
 def close() -> None:
-    """Chiude la connessione SQLite se aperta."""
-    global _conn
-    if _conn is not None:
-        _conn.close()
-        _conn = None
-        logger.info("Connessione SQLite chiusa")
+    """Chiude tutte le connessioni SQLite aperte dai thread del processo."""
+    global _connections
+    with _connections_lock:
+        opened = list(_connections)
+        _connections = []
+    for conn in opened:
+        try:
+            conn.close()
+        except sqlite3.Error as exc:
+            logger.warning("Chiusura SQLite non riuscita: %s", exc)
+    _local.conn = None
+    logger.info("Connessione SQLite chiusa")

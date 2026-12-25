@@ -303,6 +303,11 @@ class MainWindow(QMainWindow):
         self._search_debounce.setInterval(config.SEARCH_DEBOUNCE_MS)
         self._search_debounce.timeout.connect(self._dispatch_search)
         self._pending_query = ""
+        self._pitch_pending: int | None = None
+        self._pitch_timer = QTimer(self)
+        self._pitch_timer.setSingleShot(True)
+        self._pitch_timer.setInterval(config.PITCH_DEBOUNCE_MS)
+        self._pitch_timer.timeout.connect(self._apply_pending_pitch)
         self._search_widget = SearchWidget()
         self._search_widget.setSizePolicy(
             QSizePolicy.Policy.Expanding,
@@ -898,18 +903,32 @@ class MainWindow(QMainWindow):
             self._player.set_volume(value)
 
     def _on_pitch_delta(self, delta: int) -> None:
-        """Alza o abbassa il tono di un semitono."""
+        """Alza o abbassa il tono di un semitono, applicando il valore dopo una pausa breve."""
         if self._player is None:
             return
-        self._player.set_semitones(self._player.semitones() + delta)
-        self._player_widget.set_pitch_label(self._player.semitones())
+        current = (
+            self._pitch_pending if self._pitch_pending is not None else self._player.semitones()
+        )
+        self._pitch_pending = max(-5, min(5, current + delta))
+        self._player_widget.set_pitch_label(self._pitch_pending)
+        self._pitch_timer.start()
 
     def _on_pitch_reset(self) -> None:
         """Riporta il tono all'originale."""
         if self._player is None:
             return
-        self._player.set_semitones(0)
+        self._pitch_pending = 0
         self._player_widget.set_pitch_label(0)
+        self._pitch_timer.start()
+
+    def _apply_pending_pitch(self) -> None:
+        """Applica il tono in sospeso e aggiorna l'etichetta solo se mpv conferma."""
+        if self._player is None or self._pitch_pending is None:
+            return
+        target = self._pitch_pending
+        self._pitch_pending = None
+        self._player.set_semitones(target)
+        self._player_widget.set_pitch_label(self._player.semitones())
 
     def set_external_available(self, available: bool) -> None:
         """Abilita il pulsante solo se è presente un secondo schermo."""

@@ -7,6 +7,11 @@ La versione 3.0.2 è la release corrente.
 
 ## 3.0.2
 
+- Corretto il dialogo con mpv: posizione e durata si leggono fuori dal thread dell'interfaccia e, se mpv non risponde, restano gli ultimi valori validi. Prima un ritardo poteva bloccare la UI e far saltare i ±5 secondi verso l'inizio.
+- Aggiornato l'avvio: i lettori DJ e Preparazione partono solo quando si apre la relativa finestra o si ascolta un brano. Il secondo schermo non avvia il controllo di sincronia finché non carica un video.
+- Aggiornato il cambio di tono: i clic rapidi si raggruppano e l'etichetta mostra il valore che mpv ha davvero accettato.
+- Corretto il ritorno del secondo schermo: alla riaccensione il video parte dalla posizione del brano in corso, senza passare da zero.
+- Corretto ricerca e YouTube: una nuova ricerca non aspetta più quella precedente, lo stream si risolve in background, ogni thread usa la propria connessione al database e download/ffmpeg lavorano a priorità più bassa della riproduzione.
 - Corretto l'audio a tonalità originale: Rubber Band resta spento finché non si cambia il tono, così la voce non viene rielaborata.
 - Corretto il secondo schermo: usa la decodifica hardware e, se il brano è già caricato, salta al punto giusto invece di restare indietro. Prima, su questo portatile, il video TV si bloccava e poi saltava anche di decine di secondi.
 - Aggiornato il cambio di tono: il filtro si ricostruisce ancora, perché mpv non accetta il cambio al volo, ma parte solo quando il tono non è zero e il secondo schermo non occupa più il processore in software.

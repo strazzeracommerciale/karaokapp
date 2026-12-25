@@ -35,6 +35,10 @@ class SearchEngine:
         else:
             self._yt_prefix = config.YT_SEARCH_PREFIX
 
+    def youtube_enabled(self) -> bool:
+        """True se la ricerca YouTube è attiva per questa istanza."""
+        return self._enable_youtube
+
     def search_local(self, query: str, track_type: TrackType | None = None) -> list[dict]:
         """Cerca nel catalogo locale con rapidfuzz su title+artist.
 

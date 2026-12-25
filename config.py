@@ -59,6 +59,10 @@ ARTIST_MATCH_THRESHOLD: int = 88
 ARTIST_REGISTRY_SEED_PATH: Path = BUNDLE_DIR / "data" / "seeds" / "known_artists.txt"
 SEARCH_DEBOUNCE_MS: int = 400
 LOCAL_SEARCH_MIN_RESULTS: int = 3
+PITCH_DEBOUNCE_MS: int = 180
+MPV_CACHE_POLL_SEC: float = 0.25
+MPV_UI_POSITION_MS: int = 500
+MPV_AUDIO_BUFFER_SEC: float = 0.5
 
 # Consolle DJ (finestra separata, Fase 1)
 DJ_CONSOLE_DEFAULT_WIDTH: int = 900

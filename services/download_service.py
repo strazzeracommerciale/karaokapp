@@ -9,10 +9,13 @@ from typing import Literal
 from PyQt6.QtCore import QObject, QThread, pyqtSignal, pyqtSlot
 
 import config
+from db import db_core
 from engines.ytdlp_engine import YtdlpEngine
+from services.artist_registry_service import ArtistRegistryService
 from services.song_catalog import lookup_song_in_title
 from utils.text import build_download_basename
 from utils.track_metadata import resolve_artist_title
+from utils.win_priority import lower_current_thread_priority, lower_ffmpeg_children
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +57,10 @@ class _DownloadWorker(QThread):
 
     def run(self) -> None:
         """Processa la coda download fino a svuotamento."""
+        lower_current_thread_priority()
+        self._conn = db_core.get_conn()
+        if self._artist_registry is not None:
+            self._artist_registry = ArtistRegistryService(self._conn)
         self._active = True
         while self._queue:
             item = self._queue.popleft()
@@ -75,6 +82,7 @@ class _DownloadWorker(QThread):
                         downloaded = d.get("downloaded_bytes", 0)
                         percent = int(downloaded * 100 / total) if total > 0 else 0
                         self.progress.emit(youtube_id, percent)
+                        lower_ffmpeg_children()
 
                 last_error: Exception | None = None
                 track_dict: dict | None = None

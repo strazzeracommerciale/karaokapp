@@ -206,7 +206,10 @@ def _create_session(conn) -> int:
         return cursor.lastrowid
 
 
-def _toggle_dj_console(dj_console_window: DjConsoleWindow) -> None:
+def _toggle_dj_console(
+    dj_console_window: DjConsoleWindow,
+    dj_player_service: object | None = None,
+) -> None:
     """Mostra o nasconde la consolle DJ (toggle show/hide)."""
     if dj_console_window.isVisible():
         dj_console_window.hide()
@@ -214,6 +217,8 @@ def _toggle_dj_console(dj_console_window: DjConsoleWindow) -> None:
     dj_console_window.show()
     dj_console_window.raise_()
     dj_console_window.activateWindow()
+    if dj_player_service is not None:
+        dj_player_service.bind_output_widget(dj_console_window.video_output_widget())
 
 
 def _toggle_prep_window(prep_window: PrepWindow) -> None:
@@ -456,7 +461,7 @@ def main() -> int:
         player_service=prep_player_service,
     )
     main_window.dj_console_toggle_requested.connect(
-        lambda: _toggle_dj_console(dj_console_window)
+        lambda: _toggle_dj_console(dj_console_window, dj_player_service)
     )
     main_window.prep_toggle_requested.connect(lambda: _toggle_prep_window(prep_window))
     main_window.export_library_requested.connect(
@@ -483,11 +488,8 @@ def main() -> int:
         vlc_engine.set_output_widget(main_window.video_output_widget())
         main_window.set_vlc_output_rebind(vlc_engine.set_output_widget)
     if not args.dry_run and dj_player_service is not None:
-        dj_player_service.bind_output_widget(dj_console_window.video_output_widget())
         dj_console_window.set_vlc_output_rebind(vlc_dj_engine.set_output_widget)
     if not args.dry_run and prep_player_service is not None:
-        prep_output = prep_window.playback_window().video_output_widget()
-        prep_player_service.bind_output_widget(prep_output)
         prep_window.configure_playback(
             lambda widget: prep_player_service.bind_output_widget(widget)
         )

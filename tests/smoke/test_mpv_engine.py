@@ -70,9 +70,21 @@ def test_engine_exposes_the_player_api() -> None:
     MpvEngine.shutdown_all()
 
 
+def test_cached_time_survives_a_missing_reply() -> None:
+    """Senza risposta di mpv restano gli ultimi millisecondi validi, non zero."""
+    engine = MpvEngine("--karokapp-pitch")
+    engine._cached_time = 12.5
+    engine._cached_duration = 100.0
+    assert engine.get_time() == 12500
+    assert engine.get_duration() == 100.0
+    assert abs(engine.get_position() - 0.125) < 1e-9
+    MpvEngine.shutdown_all()
+
+
 if __name__ == "__main__":
     test_semitone_ratio_matches_equal_temperament()
     test_pitch_filter_is_off_at_original_key()
     test_start_offset_is_passed_as_mpv_option()
     test_engine_exposes_the_player_api()
+    test_cached_time_survives_a_missing_reply()
     print("ok")

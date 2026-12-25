@@ -14,27 +14,34 @@ TrackType = Literal["karaoke", "dj"]
 
 
 class _SearchWorker(QThread):
-    """Worker thread per ricerca unificata."""
+    """Worker thread per la sola ricerca YouTube."""
 
-    finished_with_results = pyqtSignal(list)
+    finished_with_results = pyqtSignal(int, list)
 
     def __init__(
-        self, search_engine: SearchEngine, query: str, yt_limit: int | None = None
+        self,
+        search_engine: SearchEngine,
+        query: str,
+        search_id: int,
+        yt_limit: int | None = None,
     ) -> None:
-        """Inizializza il worker con query da eseguire."""
+        """Inizializza il worker con query, identificativo e limite YouTube."""
         super().__init__()
         self._engine = search_engine
         self._query = query
+        self._search_id = search_id
         self._yt_limit = yt_limit
 
     def run(self) -> None:
-        """Esegue search_unified e emette i risultati."""
+        """Esegue search_youtube e emette i risultati della richiesta corrente."""
         try:
-            results = self._engine.search_unified(self._query, yt_limit=self._yt_limit)
-            self.finished_with_results.emit(results)
+            results = self._engine.search_youtube(self._query, limit=self._yt_limit)
         except Exception as exc:
             logger.error("Ricerca fallita per '%s': %s", self._query, exc)
-            self.finished_with_results.emit([])
+            results = []
+        if self.isInterruptionRequested():
+            return
+        self.finished_with_results.emit(self._search_id, results)
 
 
 class SearchService(QObject):
@@ -53,16 +60,34 @@ class SearchService(QObject):
         self._engine = search_engine
         self._download = download_service
         self._track_type = track_type
-        self._worker: _SearchWorker | None = None
+        self._search_id = 0
+        self._pending_local: list[dict] = []
+        self._workers: list[_SearchWorker] = []
 
     def search(self, query: str, yt_limit: int | None = None) -> None:
-        """Avvia ricerca asincrona; emette results_ready al termine."""
-        if self._worker is not None and self._worker.isRunning():
-            self._worker.quit()
-            self._worker.wait()
-        self._worker = _SearchWorker(self._engine, query, yt_limit)
-        self._worker.finished_with_results.connect(self.results_ready.emit)
-        self._worker.start()
+        """Avvia ricerca asincrona; emette results_ready al termine.
+
+        La ricerca locale resta sul thread chiamante. YouTube gira in background
+        e una richiesta nuova ignora i risultati della precedente, senza attendere.
+        """
+        self._search_id += 1
+        search_id = self._search_id
+        for worker in self._workers:
+            if worker.isRunning():
+                worker.requestInterruption()
+        local_results = self._engine.search_local(query)
+        for item in local_results:
+            item["origin"] = "local"
+        if not self._engine.youtube_enabled():
+            self.results_ready.emit(local_results)
+            return
+        self._pending_local = local_results
+        self.results_ready.emit(local_results)
+        worker = _SearchWorker(self._engine, query, search_id, yt_limit)
+        worker.finished_with_results.connect(self._on_youtube_results)
+        worker.finished.connect(lambda current=worker: self._drop_worker(current))
+        self._workers.append(worker)
+        worker.start()
 
     def search_sync(self, query: str) -> list[dict]:
         """Versione sincrona per uso interno."""
@@ -82,3 +107,18 @@ class SearchService(QObject):
                 trigger="auto",
                 track_type=self._track_type,
             )
+
+    def _on_youtube_results(self, search_id: int, youtube_results: list) -> None:
+        """Unisce i risultati YouTube a quelli locali se la richiesta è ancora attuale."""
+        if search_id != self._search_id:
+            return
+        merged = list(self._pending_local)
+        for item in youtube_results:
+            item["origin"] = "youtube"
+            item["track_type"] = self._track_type
+            merged.append(item)
+        self.results_ready.emit(merged)
+
+    def _drop_worker(self, worker: _SearchWorker) -> None:
+        """Toglie dalla lista un worker terminato."""
+        self._workers = [item for item in self._workers if item is not worker]
