@@ -177,10 +177,7 @@ $isccCandidates = @(
 )
 $iscc = $isccCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) {
-    Write-Host ""
-    Write-Host "Inno Setup non trovato: distribuisci la cartella dist\KaraokeManager oppure"
-    Write-Host "installa Inno Setup 6 e rilancia questo script per KaraokeManager-Setup.exe"
-    exit 0
+    throw "Inno Setup non trovato: senza KaraokeManager-Setup.exe la release non si pubblica."
 }
 
 Write-Host "==> Manifest e verifica dipendenze..."

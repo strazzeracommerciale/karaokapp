@@ -34,20 +34,34 @@ jobs:
       - name: Install 7-Zip
         run: choco install 7zip -y
 
+      - name: Install Inno Setup
+        run: choco install innosetup -y
+
       - name: Build installer
         shell: pwsh
         env:
           KAROKAPP_GITHUB_TOKEN: ${{ secrets.KAROKAPP_UPDATE_TOKEN }}
         run: |
           $env:VlcPath = "C:\Program Files\VideoLAN\VLC"
-          .\build\build_windows.ps1 -VlcPath $env:VlcPath
-          $exe = "dist\KaraokeManager\KaraokeManager.exe"
-          $ffmpeg = "dist\KaraokeManager\bin\ffmpeg.exe"
-          if (-not (Test-Path $exe)) { throw "Manca $exe dopo build" }
-          if ((Get-Item $ffmpeg).Length -lt 20MB) { throw "ffmpeg nel pacchetto è uno stub, non il binario reale" }
-          if (-not (Test-Path "dist\KaraokeManager-Setup.exe")) { throw "Manca dist\KaraokeManager-Setup.exe" }
-          if (-not (Test-Path "dist\manifest.json")) { throw "Manca dist\manifest.json" }
-          python build\update_package.py verify --dist dist\KaraokeManager
+          try {
+            .\build\build_windows.ps1 -VlcPath $env:VlcPath
+            $exe = "dist\KaraokeManager\KaraokeManager.exe"
+            $ffmpeg = "dist\KaraokeManager\bin\ffmpeg.exe"
+            if (-not (Test-Path $exe)) { throw "Manca $exe dopo build" }
+            if ((Get-Item $ffmpeg).Length -lt 20MB) { throw "ffmpeg nel pacchetto è uno stub, non il binario reale" }
+            if (-not (Test-Path "dist\KaraokeManager-Setup.exe")) { throw "Manca dist\KaraokeManager-Setup.exe" }
+            if (-not (Test-Path "dist\manifest.json")) { throw "Manca dist\manifest.json" }
+            python build\update_package.py verify --dist dist\KaraokeManager
+            if ($LASTEXITCODE -ne 0) { throw "Verifica pacchetto fallita" }
+          } catch {
+            $message = $_ | Out-String
+            Write-Host $message
+            if ($env:GITHUB_STEP_SUMMARY) {
+              "## Build fallita" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+              $message | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+            }
+            throw
+          }
 
       - name: Delta rispetto alla release precedente
         shell: pwsh
