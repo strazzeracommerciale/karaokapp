@@ -62,7 +62,13 @@ LOCAL_SEARCH_MIN_RESULTS: int = 3
 PITCH_DEBOUNCE_MS: int = 180
 MPV_CACHE_POLL_SEC: float = 0.25
 MPV_UI_POSITION_MS: int = 500
-MPV_AUDIO_BUFFER_SEC: float = 0.5
+MPV_AUDIO_BUFFER_SEC: float = 1.0
+MPV_GET_TIMEOUT_SEC: float = 0.6
+MPV_COMMAND_TIMEOUT_SEC: float = 0.8
+MPV_DRIFT_LIMIT_SEC: float = 0.40
+MPV_DRIFT_HITS: int = 3
+MPV_CACHE_STALE_SEC: float = 1.2
+MPV_CACHE_FALLBACK_SEC: float = 0.8
 
 # Consolle DJ (finestra separata, Fase 1)
 DJ_CONSOLE_DEFAULT_WIDTH: int = 900
@@ -115,6 +121,10 @@ UI_THEME_SETTINGS_KEY: str = "ui/theme"
 UI_THEME_LIGHT: str = "light"
 UI_THEME_DARK: str = "dark"
 UI_THEME_DEFAULT: str = UI_THEME_DARK
+UI_SKIN_SETTINGS_KEY: str = "ui/skin"
+UI_SKIN_CLASSIC: str = "classic"
+UI_SKIN_PLANCIA: str = "plancia"
+UI_SKIN_DEFAULT: str = UI_SKIN_CLASSIC
 
 # Sottofondo (filler) durante le pause
 FILLER_DEFAULT_VOLUME: int = 30

@@ -7,7 +7,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from PyQt6.QtWidgets import QApplication
 
-from engines.mpv_engine import MpvEngine, loadfile_command, pitch_filter, semitone_ratio
+from engines.mpv_engine import (
+    MpvEngine,
+    estimated_time,
+    loadfile_command,
+    pitch_filter,
+    semitone_ratio,
+)
 
 _app = QApplication.instance() or QApplication([])
 
@@ -81,10 +87,19 @@ def test_cached_time_survives_a_missing_reply() -> None:
     MpvEngine.shutdown_all()
 
 
+def test_estimated_time_advances_only_while_playing() -> None:
+    """In riproduzione la posizione avanza con l'orologio; in pausa resta ferma."""
+    advanced = estimated_time(10.0, 100.0, 100.4, True)
+    assert advanced is not None and abs(advanced - 10.4) < 1e-9
+    assert estimated_time(10.0, 100.0, 100.4, False) == 10.0
+    assert estimated_time(None, 100.0, 100.4, True) is None
+
+
 if __name__ == "__main__":
     test_semitone_ratio_matches_equal_temperament()
     test_pitch_filter_is_off_at_original_key()
     test_start_offset_is_passed_as_mpv_option()
     test_engine_exposes_the_player_api()
     test_cached_time_survives_a_missing_reply()
+    test_estimated_time_advances_only_while_playing()
     print("ok")

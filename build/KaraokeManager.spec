@@ -24,6 +24,8 @@ a = Analysis(
         (str(ROOT / "assets" / "style.qss"), "assets"),
         (str(ROOT / "assets" / "style_a.qss"), "assets"),
         (str(ROOT / "assets" / "style_b.qss"), "assets"),
+        (str(ROOT / "assets" / "style_plancia_a.qss"), "assets"),
+        (str(ROOT / "assets" / "style_plancia_b.qss"), "assets"),
         (str(ROOT / "db" / "schema.sql"), "db"),
         *pyqt_datas,
         *yt_datas,

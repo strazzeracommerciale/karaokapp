@@ -25,6 +25,7 @@ def _make_window() -> MainWindow:
     library = LibraryService(conn)
     queue = QueueService(conn, 1)
     theme_service = ThemeService()
+    theme_service.set_skin("classic")
     theme_service.apply_globally()
     window = MainWindow(
         AppModeService(),
@@ -90,6 +91,8 @@ def test_top_bar_and_splitter_layout() -> None:
     assert window._filler_source._volume_slider.width() >= 40, (
         "slider volume sottofondo troppo stretto o nascosto"
     )
+    assert sizes[0] >= 200, f"anteprima troppo stretta: {sizes[0]}px"
+    assert window._video_output.isVisible()
     assert catalog_w >= 400, f"pannello catalogo troppo stretto: {catalog_w}px"
     assert sizes[1] > sizes[0], f"catalogo deve essere più largo dell'anteprima: {sizes}"
     assert window._player_widget._set_start_btn.text() == "Inizia da qui"
@@ -245,6 +248,15 @@ def test_menu_bar_file_view_help() -> None:
     assert "Importa libreria..." in file_labels
     assert "Esporta libreria..." in file_labels
     assert "Esci" in file_labels
+    assert "Skin" in file_labels
+    skin_menu = None
+    for action in window.menuBar().actions()[0].menu().actions():
+        if action.text() == "Skin":
+            skin_menu = action.menu()
+    assert skin_menu is not None
+    skin_labels = [action.text() for action in skin_menu.actions()]
+    assert "Classica" in skin_labels
+    assert "Plancia serata" in skin_labels
     help_labels = [action.text() for action in window.menuBar().actions()[2].menu().actions()]
     assert "Informazioni" in help_labels
     assert window._theme_light_action.isChecked() or window._theme_dark_action.isChecked()

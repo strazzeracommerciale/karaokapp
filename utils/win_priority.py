@@ -32,11 +32,45 @@ class _ProcessEntry32(ctypes.Structure):
     ]
 
 
+def _kernel32() -> ctypes.WinDLL:
+    """Carica kernel32 con i tipi HANDLE a 64 bit, altrimenti il thread risulta invalido."""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentThread.restype = wintypes.HANDLE
+    kernel32.GetCurrentThread.argtypes = []
+    kernel32.SetThreadPriority.argtypes = [wintypes.HANDLE, ctypes.c_int]
+    kernel32.SetThreadPriority.restype = wintypes.BOOL
+    kernel32.GetThreadPriority.argtypes = [wintypes.HANDLE]
+    kernel32.GetThreadPriority.restype = ctypes.c_int
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ProcessEntry32)]
+    kernel32.Process32FirstW.restype = wintypes.BOOL
+    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_ProcessEntry32)]
+    kernel32.Process32NextW.restype = wintypes.BOOL
+    kernel32.GetCurrentProcessId.restype = wintypes.DWORD
+    kernel32.GetCurrentProcessId.argtypes = []
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel32.SetPriorityClass.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    return kernel32
+
+
+def current_thread_priority() -> int | None:
+    """Priorità del thread corrente, oppure None fuori da Windows."""
+    if sys.platform != "win32":
+        return None
+    kernel32 = _kernel32()
+    return int(kernel32.GetThreadPriority(kernel32.GetCurrentThread()))
+
+
 def lower_current_thread_priority() -> None:
     """Porta il thread corrente sotto la priorità normale, solo su Windows."""
     if sys.platform != "win32":
         return
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32 = _kernel32()
     handle = kernel32.GetCurrentThread()
     if not kernel32.SetThreadPriority(handle, _THREAD_PRIORITY_BELOW_NORMAL):
         logger.warning(
@@ -49,8 +83,7 @@ def lower_ffmpeg_children() -> None:
     """Abbassa la priorità dei processi ffmpeg/ffprobe figli di questo programma."""
     if sys.platform != "win32":
         return
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32 = _kernel32()
     snapshot = kernel32.CreateToolhelp32Snapshot(_TH32CS_SNAPPROCESS, 0)
     invalid = ctypes.c_void_p(-1).value
     if not snapshot or snapshot == invalid:

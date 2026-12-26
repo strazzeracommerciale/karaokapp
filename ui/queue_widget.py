@@ -2,10 +2,11 @@
 
 import logging
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QHBoxLayout,
+    QLabel,
     QListWidget,
     QListWidgetItem,
     QMenu,
@@ -31,7 +32,9 @@ class QueueWidget(QWidget):
     def __init__(self) -> None:
         """Costruisce la sidebar coda."""
         super().__init__()
+        self.setObjectName("queuePanel")
         self._items: list[dict] = []
+        self._card_mode = False
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -44,6 +47,7 @@ class QueueWidget(QWidget):
         header.addWidget(self._next_btn)
         layout.addLayout(header)
         self._list = QListWidget()
+        self._list.setObjectName("queueList")
         self._list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self._list.setDefaultDropAction(Qt.DropAction.MoveAction)
         self._list.model().rowsMoved.connect(self._on_rows_moved)
@@ -68,8 +72,6 @@ class QueueWidget(QWidget):
 
     def _make_label(self, text: str):
         """Crea QLabel con testo."""
-        from PyQt6.QtWidgets import QLabel
-
         label = QLabel(text)
         label.setStyleSheet("font-size: 16px; font-weight: bold;")
         return label
@@ -89,16 +91,43 @@ class QueueWidget(QWidget):
                 "skipped": "⏭",
             }.get(item.get("status", "waiting"), "•")
             dl_suffix = "" if item.get("ready", True) else "  ⏬ in download"
-            label = (
-                f"{status_icon} {item.get('singer_name', 'Anonimo')} — "
-                f"{format_track_display(item.get('title', ''), item.get('artist'))}{dl_suffix}"
-            )
+            singer = item.get("singer_name", "Anonimo")
+            title = format_track_display(item.get("title", ""), item.get("artist"))
+            if self._card_mode:
+                label = ""
+            else:
+                label = f"{status_icon} {singer} — {title}{dl_suffix}"
             list_item = QListWidgetItem(label)
             list_item.setData(Qt.ItemDataRole.UserRole, item.get("queue_id"))
             self._list.addItem(list_item)
+            if self._card_mode:
+                card = self._make_card(singer, f"{title}{dl_suffix}")
+                list_item.setSizeHint(QSize(0, 56))
+                self._list.setItemWidget(list_item, card)
             if selected_id is not None and item.get("queue_id") == selected_id:
                 self._list.setCurrentItem(list_item)
         self._list.blockSignals(False)
+
+    def set_card_mode(self, enabled: bool) -> None:
+        """Nella skin Plancia mostra cantante e brano su due righe."""
+        self._card_mode = bool(enabled)
+        self.set_queue(self._items)
+
+    def _make_card(self, singer: str, title: str) -> QWidget:
+        """Scheda coda: nome in evidenza e brano sotto."""
+        card = QWidget()
+        card.setObjectName("queueCard")
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(8, 4, 8, 4)
+        layout.setSpacing(1)
+        singer_label = QLabel(singer)
+        singer_label.setObjectName("queueCardSinger")
+        title_label = QLabel(title)
+        title_label.setObjectName("queueCardSong")
+        title_label.setWordWrap(True)
+        layout.addWidget(singer_label)
+        layout.addWidget(title_label)
+        return card
 
     def _on_remove_clicked(self) -> None:
         """Emette remove_requested per l'elemento selezionato."""

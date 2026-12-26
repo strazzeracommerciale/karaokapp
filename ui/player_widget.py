@@ -83,9 +83,21 @@ class PlayerWidget(QWidget):
 
         layout.setSizeConstraint(QVBoxLayout.SizeConstraint.SetMinimumSize)
 
+        title_row = QHBoxLayout()
+
         self._title_label = QLabel("Nessun brano in riproduzione")
 
-        layout.addWidget(self._title_label)
+        self._time_label = QLabel("0:00 / 0:00")
+
+        self._time_label.setObjectName("playerTime")
+
+        self._time_label.setVisible(False)
+
+        title_row.addWidget(self._title_label, stretch=1)
+
+        title_row.addWidget(self._time_label)
+
+        layout.addLayout(title_row)
 
         self._progress = QSlider()
 
@@ -259,6 +271,10 @@ class PlayerWidget(QWidget):
 
         self._duration = duration_sec
 
+        self._time_label.setText(
+            f"{self._format_clock(position_sec)} / {self._format_clock(duration_sec)}"
+        )
+
         if self._seeking:
 
             return
@@ -275,9 +291,23 @@ class PlayerWidget(QWidget):
 
         self._title_label.setText("Nessun brano in riproduzione")
 
+        self._time_label.setText("0:00 / 0:00")
+
         self._progress.setValue(0)
 
         self._set_start_btn.setEnabled(False)
+
+    def set_stage_mode(self, enabled: bool) -> None:
+        """Nella skin Plancia mostra il tempo e il Play come comando principale."""
+        self._time_label.setVisible(bool(enabled))
+        self._play_btn.setObjectName("playButton" if enabled else "")
+        self._play_btn.style().unpolish(self._play_btn)
+        self._play_btn.style().polish(self._play_btn)
+
+    @staticmethod
+    def _format_clock(seconds: float) -> str:
+        total = max(0, int(seconds))
+        return f"{total // 60}:{total % 60:02d}"
 
     def enable_pitch_controls(self) -> None:
         """Aggiunge i pulsanti del tono, da -5 a +5 semitoni."""

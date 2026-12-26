@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QCursor, QShowEvent
+from PyQt6.QtGui import QAction, QActionGroup, QCursor, QShowEvent
 from PyQt6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -56,6 +56,8 @@ from ui.playlist_widget import PlaylistWidget
 from ui.player_widget import PlayerWidget
 from ui.queue_widget import QueueWidget
 from ui.search_widget import SearchWidget
+from ui.skin_service import SkinService
+from ui.stage_panel import StagePanel
 from ui.theme_service import ThemeService
 from ui.track_metadata_dialog import TrackMetadataDialog
 from ui.video_output_widget import VideoOutputWidget
@@ -83,6 +85,7 @@ class MainWindow(QMainWindow):
         library_service: "LibraryService | None" = None,
         playlist_service: "PlaylistService | None" = None,
         theme_service: ThemeService | None = None,
+        skin_service: SkinService | None = None,
         dry_run: bool = False,
     ) -> None:
         """Costruisce la UI e collega i service."""
@@ -95,6 +98,7 @@ class MainWindow(QMainWindow):
         self._library = library_service
         self._playlist = playlist_service
         self._theme_service = theme_service
+        self._skin_service = skin_service
         self._filler: "FillerService | None" = None
         self._library_browse: LibraryBrowseWindow | None = None
         self._update_service: "UpdateService | None" = None
@@ -212,6 +216,28 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         quit_action = file_menu.addAction("Esci")
         quit_action.triggered.connect(self.close)
+        file_menu.addSeparator()
+        skin_menu = file_menu.addMenu("Skin")
+        self._skin_group = QActionGroup(self)
+        self._skin_group.setExclusive(True)
+        self._skin_actions: dict[str, QAction] = {}
+        skins = (
+            self._skin_service.available_skins()
+            if self._skin_service is not None
+            else [("classic", "Classica"), ("plancia", "Plancia serata")]
+        )
+        current_skin = (
+            self._skin_service.current_skin() if self._skin_service is not None else "classic"
+        )
+        for skin_id, label in skins:
+            action = skin_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(skin_id == current_skin)
+            action.triggered.connect(
+                lambda _checked=False, chosen=skin_id: self._on_skin_chosen(chosen)
+            )
+            self._skin_group.addAction(action)
+            self._skin_actions[skin_id] = action
 
         view_menu = bar.addMenu("Visualizza")
         self._theme_light_action = view_menu.addAction("Tema chiaro")
@@ -252,6 +278,7 @@ class MainWindow(QMainWindow):
         central = QWidget()
         self.setCentralWidget(central)
         root = QVBoxLayout(central)
+        self._root = root
         root.setSpacing(4)
         self._top_bar = QWidget()
         self._top_bar.setObjectName("topBar")
@@ -263,6 +290,7 @@ class MainWindow(QMainWindow):
         self._build_tools_row(tools_row)
         top_layout.addLayout(tools_row)
         filler_row = QHBoxLayout()
+        self._filler_row = filler_row
         filler_row.setContentsMargins(0, 0, 0, 0)
         self._filler_source = FillerSourceWidget()
         self._filler_source.choose_requested.connect(self._on_filler_choose)
@@ -276,8 +304,14 @@ class MainWindow(QMainWindow):
 
         self._video_output = VideoOutputWidget()
         self._video_output.setMinimumWidth(240)
+        self._stage_panel = StagePanel(self._video_output)
+        self._stage_panel.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
+        )
 
         catalog_panel = QWidget()
+        self._catalog_panel = catalog_panel
         catalog_panel.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Expanding,
@@ -343,6 +377,8 @@ class MainWindow(QMainWindow):
         self._main_splitter.addWidget(self._video_output)
         self._main_splitter.addWidget(catalog_panel)
         self._main_splitter.addWidget(self._queue_widget)
+        self._video_output.show()
+        self._stage_panel.hide()
         self._main_splitter.setStretchFactor(0, 2)
         self._main_splitter.setStretchFactor(1, 6)
         self._main_splitter.setStretchFactor(2, 2)
@@ -356,6 +392,9 @@ class MainWindow(QMainWindow):
         self._preview_maximized = False
         self._saved_main_sizes: list[int] | None = None
         self._splitters_initialized = False
+        if self._skin_service is not None:
+            self._skin_service.skin_changed.connect(self._on_skin_changed)
+            self._apply_skin_layout(self._skin_service.current_skin())
 
     def _build_tools_row(self, bar: QHBoxLayout) -> None:
         """Prima riga barra superiore: modalità, strumenti e monitor esterno."""
@@ -431,6 +470,10 @@ class MainWindow(QMainWindow):
         preview = max(260, int(total * 0.28))
         queue = max(180, int(total * 0.22))
         catalog = max(420, total - preview - queue)
+        if self._skin_service is not None and self._skin_service.current_skin() == "plancia":
+            preview = max(280, int(total * 0.32))
+            queue = max(200, int(total * 0.24))
+            catalog = max(360, total - preview - queue)
         self._main_splitter.setSizes([preview, catalog, queue])
 
     def _connect_karaoke_flow_signals(self) -> None:
@@ -440,7 +483,9 @@ class MainWindow(QMainWindow):
             return
         for signal, slot in (
             (flow.player_reset_requested, self._player_widget.reset),
+            (flow.player_reset_requested, self._stage_panel.set_idle),
             (flow.track_info_updated, self._player_widget.set_track_info),
+            (flow.track_info_updated, self._on_stage_track_info),
             (flow.start_save_enabled_changed, self._player_widget.set_start_save_enabled),
             (flow.track_failed, self._on_flow_track_failed),
         ):
@@ -449,6 +494,73 @@ class MainWindow(QMainWindow):
             except TypeError:
                 pass
             signal.connect(slot)
+
+    def _on_skin_chosen(self, skin: str) -> None:
+        """Applica la skin scelta dal menu File."""
+        if self._skin_service is None:
+            self._skin_service = SkinService()
+            self._skin_service.skin_changed.connect(self._on_skin_changed)
+        self._skin_service.set_skin(skin)
+        self._apply_skin_layout(skin)
+
+    def _on_skin_changed(self, skin: str) -> None:
+        """Allinea menu, foglio di stile e layout alla skin attiva."""
+        action = self._skin_actions.get(skin)
+        if action is not None:
+            action.setChecked(True)
+        if self._theme_service is not None:
+            self._theme_service.set_skin(skin)
+        self._apply_skin_layout(skin)
+
+    def _apply_skin_layout(self, skin: str) -> None:
+        """Dispone gli stessi controlli nella skin classica o nella Plancia."""
+        plancia = skin == "plancia"
+        self._queue_widget.set_card_mode(plancia)
+        self._player_widget.set_stage_mode(plancia)
+        self._place_filler(plancia)
+        self._place_preview(plancia)
+        if plancia:
+            self._stage_panel.set_singer(self._singer_input.text())
+            self._stage_panel.show()
+        else:
+            self._stage_panel.hide()
+        self._splitters_initialized = False
+        if self.isVisible():
+            QTimer.singleShot(0, self._apply_initial_splitter_sizes)
+
+    def _place_preview(self, plancia: bool) -> None:
+        """Mette l'anteprima nuda o dentro il palco, sempre come primo pannello."""
+        current = self._main_splitter.widget(0)
+        target = self._stage_panel if plancia else self._video_output
+        if current is target:
+            return
+        if plancia:
+            stage_layout = self._stage_panel.layout()
+            if stage_layout is not None:
+                stage_layout.addWidget(self._video_output, stretch=1)
+        else:
+            self._video_output.setParent(self)
+            if current is self._stage_panel:
+                current.setParent(self)
+                current.hide()
+        if self._main_splitter.indexOf(target) < 0:
+            self._main_splitter.insertWidget(0, target)
+        target.show()
+        self._video_output.show()
+
+    def _place_filler(self, plancia: bool) -> None:
+        """In Plancia il sottofondo scende nel dock; in Classica resta in alto."""
+        self._filler_source.setParent(None)
+        if plancia:
+            self._root.addWidget(self._filler_source, stretch=0)
+        else:
+            self._filler_row.addWidget(self._filler_source, stretch=1)
+        self._filler_source.show()
+
+    def _on_stage_track_info(self, title: str, artist: object) -> None:
+        """Aggiorna il palco quando parte un brano."""
+        self._stage_panel.set_singer(self._singer_input.text())
+        self._stage_panel.set_playing(title, artist)
 
     def _connect_widget_signals(self) -> None:
         """Collega segnali interni widget → handler."""
@@ -482,6 +594,7 @@ class MainWindow(QMainWindow):
         self._queue_widget.remove_requested.connect(self._on_remove)
         self._queue_widget.play_requested.connect(self._on_queue_play)
         self._queue_widget.requeue_requested.connect(self._on_requeue)
+        self._singer_input.textChanged.connect(self._stage_panel.set_singer)
 
     def _connect_service_signals(self) -> None:
         """Collega segnali service → widget e flow (idempotente)."""
@@ -1112,6 +1225,8 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         """Chiudere la finestra principale termina l'intera applicazione."""
+        if self._skin_service is not None:
+            self._skin_service.persist()
         QApplication.instance().quit()
         super().closeEvent(event)
 
@@ -1188,6 +1303,12 @@ class MainWindow(QMainWindow):
             main_total = sum(self._saved_main_sizes)
             self._main_splitter.setSizes([main_total, 0, 0])
             self._player_widget.setVisible(False)
+            plancia_active = (
+                self._skin_service is not None
+                and self._skin_service.current_skin() == "plancia"
+            )
+            if plancia_active:
+                self._filler_source.setVisible(False)
             self._preview_maximized = True
         else:
             if self._saved_main_sizes is not None:
@@ -1195,6 +1316,7 @@ class MainWindow(QMainWindow):
             else:
                 self._apply_tab_layout()
             self._player_widget.setVisible(True)
+            self._filler_source.setVisible(True)
             self._preview_maximized = False
 
     def _on_queue_play(self, queue_id: int) -> None:

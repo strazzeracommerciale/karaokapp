@@ -44,6 +44,8 @@ def test_live_playback_cache_pitch_and_secondary() -> None:
     _pump(1.6)
     started = engine.get_time()
     assert started > 200, f"posizione iniziale ferma: {started}"
+    duration = engine.get_duration()
+    assert duration > 1.0, f"durata mpv non arrivata in cache: {duration}"
 
     samples = []
     t0 = time.perf_counter()
@@ -62,6 +64,8 @@ def test_live_playback_cache_pitch_and_secondary() -> None:
 
     assert engine.set_semitones(1) is True
     assert engine.semitones() == 1
+    assert engine.set_semitones(2) is True
+    assert engine.semitones() == 2
     assert engine.set_semitones(0) is True
     assert engine.semitones() == 0
 

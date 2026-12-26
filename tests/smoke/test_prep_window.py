@@ -3,6 +3,7 @@
 import sqlite3
 import sys
 import tempfile
+import time
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -108,7 +109,8 @@ def test_metadata_refresh_engine_runs_in_background() -> None:
             MetadataRefreshOptions(rename_files=False, parse_only=True, dry_run=True)
         )
 
-        while engine.is_busy():
+        deadline = time.monotonic() + 5.0
+        while not finished and time.monotonic() < deadline:
             _app.processEvents()
 
         assert finished

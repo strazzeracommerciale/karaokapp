@@ -138,6 +138,8 @@ $required = @(
     (Join-Path $Dist "_internal\PyQt6\Qt6\plugins\platforms\qwindows.dll"),
     (Join-Path $Dist "_internal\db\schema.sql"),
     (Join-Path $Dist "_internal\assets\style_b.qss"),
+    (Join-Path $Dist "_internal\assets\style_plancia_a.qss"),
+    (Join-Path $Dist "_internal\assets\style_plancia_b.qss"),
     (Join-Path $Dist "_internal\certifi\cacert.pem")
 )
 $missing = @($required | Where-Object { -not (Test-Path $_) })

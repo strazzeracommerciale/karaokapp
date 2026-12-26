@@ -3,7 +3,8 @@
 Il processo non viene chiuso quando si spegne il monitor esterno: resta in pausa
 nel widget nascosto e, alla riaccensione, fa un solo salto alla posizione del
 brano. Il tono (Rubber Band, da -5 a +5) vive sul lettore che ha l'audio.
-La posizione viene letta da un thread dedicato: la UI usa l'ultimo valore valido.
+La posizione arriva dagli eventi di mpv: la UI usa l'ultimo valore valido,
+avanzato con l'orologio se il lettore sta suonando.
 """
 
 from __future__ import annotations
@@ -25,14 +26,17 @@ import config
 
 logger = logging.getLogger(__name__)
 
-DRIFT_LIMIT = 0.15
 _PITCH_AF = "@rb:rubberband=pitch-scale={scale:.12f}:formant=preserved:engine=faster"
+_PITCH_LABEL = "rb"
 _PIPE_OPEN_ATTEMPTS = 80
 _PIPE_OPEN_WAIT_SEC = 0.05
 _PIPE_READ_WAIT_SEC = 0.01
 _GENERIC_READ_WRITE = 0xC0000000
 _OPEN_EXISTING = 3
 _FILE_FLAG_OVERLAPPED = 0x80
+_OBSERVE_TIME = 1
+_OBSERVE_DURATION = 2
+_OBSERVE_EOF = 3
 
 
 def mpv_executable() -> Path:
@@ -53,6 +57,20 @@ def pitch_filter(steps: int) -> str:
     if steps == 0:
         return ""
     return _PITCH_AF.format(scale=semitone_ratio(steps))
+
+
+def estimated_time(
+    cached_time: float | None,
+    cached_at: float | None,
+    now: float,
+    advancing: bool,
+) -> float | None:
+    """Posizione stimata: l'ultimo valore mpv, più il tempo trascorso se sta suonando."""
+    if cached_time is None or cached_time < 0:
+        return None
+    if not advancing or cached_at is None:
+        return float(cached_time)
+    return float(cached_time) + max(0.0, now - cached_at)
 
 
 def loadfile_command(path: str, start_time: float) -> tuple[object, ...]:
@@ -131,6 +149,7 @@ class _Pipe:
             raise RuntimeError(f"canale mpv non aperto, errore {last_error}")
         self.request_id = 0
         self.buffer = b""
+        self._events: list[dict] = []
 
     def call(self, *args: object, timeout: float = 0.8) -> dict:
         """Invia un comando e attende la risposta con lo stesso request_id."""
@@ -152,11 +171,26 @@ class _Pipe:
                 )
             deadline = time.perf_counter() + timeout
             while time.perf_counter() < deadline:
+                reply: dict | None = None
                 for message in self._drain():
                     if message.get("request_id") == request_id:
-                        return message
+                        reply = message
+                    elif message.get("event"):
+                        self._events.append(message)
+                if reply is not None:
+                    return reply
                 time.sleep(_PIPE_READ_WAIT_SEC)
             raise TimeoutError(args)
+
+    def take_events(self) -> list[dict]:
+        """Ritira gli eventi già arrivati, senza inviare un nuovo comando."""
+        with self._lock:
+            events = self._events
+            self._events = []
+            for message in self._drain():
+                if message.get("event"):
+                    events.append(message)
+            return events
 
     def _drain(self) -> list[dict]:
         available = wintypes.DWORD()
@@ -234,8 +268,11 @@ class MpvEngine:
         self._resyncs = 0
         self._cache_lock = threading.Lock()
         self._cached_time: float | None = None
+        self._cached_at: float | None = None
         self._cached_duration: float | None = None
         self._cached_eof = False
+        self._observing = False
+        self._pitch_filter_on = False
         self._poll_stop = threading.Event()
         self._poller: threading.Thread | None = None
         self._position_timer = QTimer()
@@ -243,6 +280,7 @@ class MpvEngine:
         self._position_timer.timeout.connect(self._emit_position)
         self._drift_timer = QTimer()
         self._drift_timer.setInterval(config.MPV_UI_POSITION_MS)
+        self._drift_hits_needed = config.MPV_DRIFT_HITS
         self._drift_timer.timeout.connect(self._correct_drift)
         MpvEngine._alive.append(self)
 
@@ -381,9 +419,10 @@ class MpvEngine:
         self._eof = False
         self._eof_sent = False
         target = max(0.0, float(seconds))
-        self._command("seek", target, mode, timeout=0.8)
+        self._command("seek", target, mode, timeout=config.MPV_COMMAND_TIMEOUT_SEC)
         with self._cache_lock:
             self._cached_time = target
+            self._cached_at = time.monotonic()
             self._cached_eof = False
         if self._no_audio:
             self._drift_hits = 0
@@ -408,10 +447,10 @@ class MpvEngine:
 
     def get_time(self) -> int:
         """Millisecondi correnti. Se mpv non risponde, resta l'ultimo valore valido."""
-        with self._cache_lock:
-            if self._cached_time is not None and self._cached_time >= 0:
-                return int(self._cached_time * 1000)
-        return 0
+        estimated = self._estimated_time()
+        if estimated is None:
+            return 0
+        return int(estimated * 1000)
 
     def get_duration(self) -> float:
         """Durata in secondi. Se mpv non risponde, resta l'ultima durata valida."""
@@ -454,15 +493,46 @@ class MpvEngine:
         return pitch_filter(self._semitones)
 
     def _apply_pitch(self, timeout: float) -> bool:
-        """Accende Rubber Band solo fuori dalla tonalità originale."""
+        """Accende Rubber Band solo fuori dalla tonalità originale.
+
+        Il primo scostamento inserisce il filtro. I clic successivi cambiano
+        solo il pitch, senza ricostruire la catena audio.
+        """
+        if self._semitones == 0:
+            if not self._pitch_filter_on:
+                return True
+            reply = self._command("set_property", "af", "", timeout=timeout)
+            ok = reply is not None and reply.get("error") in (None, "success")
+            if ok:
+                self._pitch_filter_on = False
+            return ok
+        scale = f"{semitone_ratio(self._semitones):.12f}"
+        if self._pitch_filter_on:
+            reply = self._command(
+                "af-command",
+                _PITCH_LABEL,
+                "set-pitch",
+                scale,
+                timeout=timeout,
+            )
+            if reply is not None and reply.get("error") in (None, "success"):
+                return True
         reply = self._command("set_property", "af", self._filter(), timeout=timeout)
-        return reply is not None and reply.get("error") in (None, "success")
+        ok = reply is not None and reply.get("error") in (None, "success")
+        if ok:
+            self._pitch_filter_on = True
+        return ok
 
     def _ensure_process(self, hwnd: int | None) -> None:
         if self._proc is not None and self._proc.poll() is None:
             if hwnd and hwnd != self._hwnd:
                 self._hwnd = hwnd
-                self._command("set_property", "wid", hwnd, timeout=0.6)
+                self._command(
+                    "set_property",
+                    "wid",
+                    hwnd,
+                    timeout=config.MPV_COMMAND_TIMEOUT_SEC,
+                )
             return
         if not self._no_video and not hwnd:
             return
@@ -503,11 +573,26 @@ class MpvEngine:
                     f"--wid={hwnd}",
                 ]
             )
+            if self._no_audio:
+                args.extend(
+                    [
+                        "--framedrop=vo",
+                        "--scale=bilinear",
+                        "--dscale=bilinear",
+                        "--cscale=bilinear",
+                        "--dither=no",
+                        "--interpolation=no",
+                        "--correct-downscaling=no",
+                        "--linear-downscaling=no",
+                        "--sigmoid-upscaling=no",
+                    ]
+                )
         if self._no_audio:
             args.append("--no-audio")
         else:
             args.append(f"--audio-buffer={config.MPV_AUDIO_BUFFER_SEC}")
         pitch = self._filter() if self._pitch else ""
+        self._pitch_filter_on = bool(pitch)
         if pitch:
             args.append(f"--af={pitch}")
         self._proc = subprocess.Popen(
@@ -523,30 +608,71 @@ class MpvEngine:
             self._proc = None
             raise
         self._hwnd = hwnd
+        self._observe_properties()
         self._start_poller()
         logger.info("mpv avviato, ruolo %s", self._role)
 
-    def _command(self, *args: object, timeout: float = 0.5) -> dict | None:
+    def _command(
+        self,
+        *args: object,
+        timeout: float | None = None,
+    ) -> dict | None:
         if self._pipe is None:
             return None
+        wait = config.MPV_COMMAND_TIMEOUT_SEC if timeout is None else timeout
         try:
-            reply = self._pipe.call(*args, timeout=timeout)
+            reply = self._pipe.call(*args, timeout=wait)
         except Exception as exc:
             logger.warning("comando mpv %s fallito (%s): %s", args[:2], self._role, exc)
             return None
         return reply
 
     def _get(self, name: str) -> object:
-        reply = self._command("get_property", name, timeout=0.25)
+        reply = self._command("get_property", name, timeout=config.MPV_GET_TIMEOUT_SEC)
         if not reply or reply.get("error") not in (None, "success"):
             return None
         return reply.get("data")
 
+    def _observe_properties(self) -> None:
+        """Chiede a mpv di spingere posizione, durata e fine brano sul canale."""
+        replies = [
+            self._command("observe_property", _OBSERVE_TIME, "time-pos"),
+            self._command("observe_property", _OBSERVE_DURATION, "duration"),
+            self._command("observe_property", _OBSERVE_EOF, "eof-reached"),
+        ]
+        self._observing = all(
+            reply is not None and reply.get("error") in (None, "success") for reply in replies
+        )
+        if not self._observing:
+            logger.warning("Osservazione proprietà mpv non attiva (%s)", self._role)
+
     def _reset_cache(self, start_time: float) -> None:
         with self._cache_lock:
             self._cached_time = max(0.0, float(start_time))
+            self._cached_at = time.monotonic()
             self._cached_duration = None
             self._cached_eof = False
+
+    def _advancing(self) -> bool:
+        return self._has_media and not self._paused and not self._held and not self._eof
+
+    def _estimated_time(self) -> float | None:
+        with self._cache_lock:
+            cached_time = self._cached_time
+            cached_at = self._cached_at
+        return estimated_time(
+            cached_time,
+            cached_at,
+            time.monotonic(),
+            self._advancing(),
+        )
+
+    def _cache_age(self) -> float | None:
+        with self._cache_lock:
+            cached_at = self._cached_at
+        if cached_at is None:
+            return None
+        return time.monotonic() - cached_at
 
     def _start_poller(self) -> None:
         self._stop_poller()
@@ -572,12 +698,51 @@ class MpvEngine:
             self._refresh_cache()
 
     def _refresh_cache(self) -> None:
+        if self._observing and self._pipe is not None:
+            self._apply_events(self._pipe.take_events())
+            age = self._cache_age()
+            fresh = age is not None and age < config.MPV_CACHE_FALLBACK_SEC
+            with self._cache_lock:
+                missing_duration = self._cached_duration is None
+            if (fresh or not self._advancing()) and not missing_duration:
+                return
         position = self._get("time-pos")
         duration = self._get("duration")
         eof = self._get("eof-reached") is True
+        self._store_cache(position, duration, eof)
+
+    def _apply_events(self, events: list[dict]) -> None:
+        position: object = None
+        duration: object = None
+        eof: object = None
+        saw_eof = False
+        for event in events:
+            if event.get("event") != "property-change":
+                continue
+            name = event.get("name")
+            data = event.get("data")
+            if name == "time-pos":
+                position = data
+            elif name == "duration":
+                duration = data
+            elif name == "eof-reached":
+                eof = data
+                saw_eof = True
+        if position is None and duration is None and not saw_eof:
+            return
+        with self._cache_lock:
+            current_eof = self._cached_eof
+        self._store_cache(
+            position,
+            duration,
+            bool(eof) if saw_eof else current_eof,
+        )
+
+    def _store_cache(self, position: object, duration: object, eof: bool) -> None:
         with self._cache_lock:
             if isinstance(position, (int, float)) and position >= 0:
                 self._cached_time = float(position)
+                self._cached_at = time.monotonic()
             if isinstance(duration, (int, float)) and duration > 0:
                 self._cached_duration = float(duration)
             self._cached_eof = eof
@@ -585,8 +750,8 @@ class MpvEngine:
     def _emit_position(self) -> None:
         if self._pipe is None or self._held:
             return
+        position = self._estimated_time()
         with self._cache_lock:
-            position = self._cached_time
             duration = self._cached_duration
             eof = self._cached_eof
         if eof and not self._eof:
@@ -613,20 +778,32 @@ class MpvEngine:
         now = time.monotonic()
         if now < self._hold_until or now < self._ready_at:
             return
-        with self._cache_lock:
-            here = self._cached_time
-        with leader._cache_lock:
-            there = leader._cached_time
+        here_age = self._cache_age()
+        there_age = leader._cache_age()
+        if (
+            here_age is None
+            or there_age is None
+            or here_age > config.MPV_CACHE_STALE_SEC
+            or there_age > config.MPV_CACHE_STALE_SEC
+        ):
+            return
+        here = self._estimated_time()
+        there = leader._estimated_time()
         if not isinstance(here, (int, float)) or not isinstance(there, (int, float)):
             return
         gap = float(there) - float(here)
-        if abs(gap) <= DRIFT_LIMIT:
+        if abs(gap) <= config.MPV_DRIFT_LIMIT_SEC:
             self._drift_hits = 0
             return
         self._drift_hits += 1
-        if self._drift_hits < 3:
+        if self._drift_hits < self._drift_hits_needed:
             return
-        self._command("seek", float(there), "absolute+exact", timeout=0.8)
+        self._command(
+            "seek",
+            float(there),
+            "absolute+exact",
+            timeout=config.MPV_COMMAND_TIMEOUT_SEC,
+        )
         self._resyncs += 1
         self._drift_hits = 0
         self._hold_until = time.monotonic() + 2.5

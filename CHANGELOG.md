@@ -7,6 +7,12 @@ La versione 3.0.2 è la release corrente.
 
 ## 3.0.2
 
+- Aggiunta la skin Plancia serata, selezionabile da File → Skin insieme alla Classica. Il palco mostra chi canta e il brano, la coda diventa a schede e il sottofondo scende in basso. All'avvio riparte la skin usata alla chiusura precedente. Altre skin si potranno aggiungere allo stesso menu.
+- Corretto lo slider di scorrimento: la durata del brano torna ad arrivare dalla cache di mpv, quindi spostare la barra fa avanzare o tornare indietro il brano. Prima l'evento di durata poteva perdersi insieme alla risposta del comando, la barra si muoveva e il brano restava fermo.
+- Corretto il secondo schermo: il confronto usa la posizione stimata dei due lettori e ignora scarti sotto i 400 ms. Prima, sul portatile, cache sfasate facevano saltare il TV anche di 160–280 ms, più volte al minuto.
+- Corretto il dialogo con mpv: posizione, durata e fine brano arrivano come eventi, senza tre richieste ogni quarto di secondo. Se gli eventi si fermano, resta una lettura di riserva con attesa più lunga.
+- Aggiornato il cambio di tono: il primo scostamento accende Rubber Band, i clic successivi cambiano solo il pitch. Tornare all'originale spegne di nuovo il filtro. Il buffer audio sale a 1 secondo, così il primo innesto lascia meno buchi.
+- Corretto il download in background: la priorità del thread si abbassa davvero. Prima Windows rispondeva errore 6 perché l'handle del thread era troncato.
 - Corretto il dialogo con mpv: posizione e durata si leggono fuori dal thread dell'interfaccia e, se mpv non risponde, restano gli ultimi valori validi. Prima un ritardo poteva bloccare la UI e far saltare i ±5 secondi verso l'inizio.
 - Aggiornato l'avvio: i lettori DJ e Preparazione partono solo quando si apre la relativa finestra o si ascolta un brano. Il secondo schermo non avvia il controllo di sincronia finché non carica un video.
 - Aggiornato il cambio di tono: i clic rapidi si raggruppano e l'etichetta mostra il valore che mpv ha davvero accettato.

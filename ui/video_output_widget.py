@@ -4,7 +4,7 @@ import sys
 from collections.abc import Callable
 
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtWidgets import QSizePolicy, QWidget
 
 
 class VideoOutputWidget(QWidget):
@@ -19,6 +19,7 @@ class VideoOutputWidget(QWidget):
             self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
             self.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors, True)
         self.setMinimumHeight(min_height)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setStyleSheet("background-color: #000000;")
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self._vlc_resize_callback: Callable[[QWidget], None] | None = None

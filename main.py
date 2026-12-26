@@ -25,6 +25,7 @@ from ui.dj_console_window import DjConsoleWindow
 from ui.prep_window import PrepWindow
 from ui.hdmi_window import HdmiWindow
 from ui.main_window import MainWindow
+from ui.skin_service import SkinService
 from ui.theme_service import ThemeService
 
 logger = logging.getLogger(__name__)
@@ -302,7 +303,9 @@ def main() -> int:
 
     app = QApplication(sys.argv)
 
+    skin_service = SkinService()
     theme_service = ThemeService()
+    theme_service.set_skin(skin_service.current_skin())
     theme_service.apply_globally()
 
     app.aboutToQuit.connect(_cleanup)
@@ -340,6 +343,7 @@ def main() -> int:
         library_service=library_service,
         playlist_service=playlist_service,
         theme_service=theme_service,
+        skin_service=skin_service,
         dry_run=args.dry_run,
     )
     main_window.resize(1200, 800)
