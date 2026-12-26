@@ -22,6 +22,19 @@ _STREAM_FORMAT = (
 )
 
 
+def metadata_from_info(info: dict) -> dict:
+    """Estrae i metadati usati da download, catalogo e nome file."""
+    return {
+        "title": info.get("title", "") or "",
+        "artist": info.get("artist") or "",
+        "track": info.get("track") or "",
+        "creator": info.get("creator") or info.get("uploader", "") or "",
+        "uploader": info.get("uploader", "") or "",
+        "duration": info.get("duration"),
+        "thumbnail_url": info.get("thumbnail", "") or "",
+    }
+
+
 def playback_urls_from_info(info: dict) -> tuple[str, str | None]:
     """Estrae URL video e, se l'audio è un flusso a parte, URL audio.
 
@@ -89,8 +102,12 @@ class YtdlpEngine:
         output_path: str,
         progress_hook: Callable[[dict], None] | None = None,
         basename: str | None = None,
-    ) -> str:
-        """Scarica il video in output_path e invoca progress_hook."""
+    ) -> tuple[str, dict]:
+        """Scarica il video e restituisce path e metadati dalla stessa richiesta.
+
+        yt-dlp legge le informazioni del brano durante il download: non serve
+        una extract_info precedente solo per titolo, artista e durata.
+        """
         url = f"https://www.youtube.com/watch?v={youtube_id}"
         out_dir = Path(output_path)
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -112,23 +129,19 @@ class YtdlpEngine:
         if progress_hook is not None:
             ydl_opts["progress_hooks"] = [progress_hook]
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            ydl.download([url])
+            info = ydl.extract_info(url, download=True)
+        if not info:
+            raise ValueError(f"Nessun metadato per {youtube_id}")
         if not target_path.exists():
             raise FileNotFoundError(f"Download non trovato: {target_path}")
-        return str(target_path)
+        return str(target_path), metadata_from_info(info)
 
     def extract_metadata(self, youtube_id: str) -> dict:
-        """Estrae metadati base dal video YouTube."""
+        """Estrae metadati base dal video YouTube, senza scaricare il file."""
         url = f"https://www.youtube.com/watch?v={youtube_id}"
         ydl_opts = {**_base_ydl_opts(), "skip_download": True}
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             info = ydl.extract_info(url, download=False)
-        return {
-            "title": info.get("title", ""),
-            "artist": info.get("artist") or "",
-            "track": info.get("track") or "",
-            "creator": info.get("creator") or info.get("uploader", ""),
-            "uploader": info.get("uploader", ""),
-            "duration": info.get("duration"),
-            "thumbnail_url": info.get("thumbnail", ""),
-        }
+        if not info:
+            raise ValueError(f"Nessun metadato per {youtube_id}")
+        return metadata_from_info(info)

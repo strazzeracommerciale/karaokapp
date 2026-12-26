@@ -7,6 +7,10 @@ La versione 3.0.2 è la release corrente.
 
 ## 3.0.2
 
+- Corretto il download YouTube: file e metadati arrivano dalla stessa richiesta di rete. Prima ogni brano leggeva titolo e durata, poi rifaceva la stessa lettura per scaricare. Il file prende il nome Artista - Titolo dopo il download.
+- Aggiornato l'overlay HDMI: colori e corpi dell'annuncio arrivano dai fogli di stile di tema e skin. Prima erano scritti a mano nella finestra del televisore.
+- Aggiornata la documentazione: README, architettura e nota sul tono descrivono mpv su Windows e il cambio di tonalità a brano partito. Su macOS resta VLC, in standby.
+- Aggiunta una build Windows di prova in CI, avviabile a mano e sul push in main, che scarica mpv e verifica il pacchetto senza pubblicare una release.
 - Aggiunta la skin Plancia serata, selezionabile da File → Skin insieme alla Classica. Il palco mostra chi canta e il brano, la coda diventa a schede e il sottofondo scende in basso. All'avvio riparte la skin usata alla chiusura precedente. Altre skin si potranno aggiungere allo stesso menu.
 - Corretto lo slider di scorrimento: la durata del brano torna ad arrivare dalla cache di mpv, quindi spostare la barra fa avanzare o tornare indietro il brano. Prima l'evento di durata poteva perdersi insieme alla risposta del comando, la barra si muoveva e il brano restava fermo.
 - Corretto il secondo schermo: il confronto usa la posizione stimata dei due lettori e ignora scarti sotto i 400 ms. Prima, sul portatile, cache sfasate facevano saltare il TV anche di 160–280 ms, più volte al minuto.

@@ -4,6 +4,8 @@ import logging
 import sqlite3
 import time
 from collections import deque
+from collections.abc import Callable
+from pathlib import Path
 from typing import Literal
 
 from PyQt6.QtCore import QObject, QThread, pyqtSignal, pyqtSlot
@@ -28,6 +30,50 @@ def is_retryable_download_error(message: str) -> bool:
     lowered = message.lower()
     markers = ("403", "429", "timed out", "timeout", "unable to download", "temporarily")
     return any(marker in lowered for marker in markers)
+
+
+def finalize_download_path(downloaded: Path, basename: str) -> Path:
+    """Rinomina il file scaricato nel nome Artista - Titolo [id]."""
+    suffix = downloaded.suffix.lower() or ".mp4"
+    target = downloaded.parent / f"{basename}{suffix}"
+    if downloaded.resolve() == target.resolve():
+        return downloaded
+    if target.exists():
+        target.unlink()
+    downloaded.replace(target)
+    return target
+
+
+def download_track_file(
+    ytdlp_engine: YtdlpEngine,
+    youtube_id: str,
+    title: str,
+    output_path: Path,
+    progress_hook: Callable[[dict], None] | None = None,
+    artist_registry: object | None = None,
+) -> tuple[str, dict, str, str, bool]:
+    """Scarica il brano in un solo passaggio e prepara nome file e metadati.
+
+    Il file arriva prima con il solo id YouTube, poi prende il nome definitivo
+    quando titolo e artista sono noti dalla stessa risposta di rete.
+    """
+    downloaded, metadata = ytdlp_engine.download(
+        youtube_id,
+        str(output_path),
+        progress_hook=progress_hook,
+        basename=youtube_id,
+    )
+    raw_title = metadata.get("title", title) or title
+    found = lookup_song_in_title(raw_title)
+    if found is not None:
+        artist, song_title = found
+        metadata_confirmed = True
+    else:
+        artist, song_title = resolve_artist_title(raw_title, metadata, registry=artist_registry)
+        metadata_confirmed = False
+    basename = build_download_basename(artist, song_title, youtube_id)
+    final_path = finalize_download_path(Path(downloaded), basename)
+    return str(final_path), metadata, artist, song_title or raw_title, metadata_confirmed
 
 
 class _DownloadWorker(QThread):
@@ -69,11 +115,7 @@ class _DownloadWorker(QThread):
             trigger = item.get("trigger", "manual")
             track_type: TrackType = item.get("track_type", "karaoke")
             try:
-                output_path = (
-                    config.DJ_DOWNLOAD_DIR
-                    if track_type == "dj"
-                    else config.DOWNLOAD_DIR
-                )
+                output_path = config.DJ_DOWNLOAD_DIR if track_type == "dj" else config.DOWNLOAD_DIR
                 output_path.mkdir(parents=True, exist_ok=True)
 
                 def hook(d: dict) -> None:
@@ -88,24 +130,17 @@ class _DownloadWorker(QThread):
                 track_dict: dict | None = None
                 for attempt in range(_DOWNLOAD_ATTEMPTS):
                     try:
-                        metadata = self._ytdlp.extract_metadata(youtube_id)
-                        raw_title = metadata.get("title", title)
-                        found = lookup_song_in_title(raw_title)
-                        if found is not None:
-                            artist, song_title = found
-                            metadata_confirmed = True
-                        else:
-                            artist, song_title = resolve_artist_title(
-                                raw_title, metadata, registry=self._artist_registry
+                        file_path, metadata, artist, song_title, metadata_confirmed = (
+                            download_track_file(
+                                self._ytdlp,
+                                youtube_id,
+                                title,
+                                output_path,
+                                progress_hook=hook,
+                                artist_registry=self._artist_registry,
                             )
-                            metadata_confirmed = False
-                        basename = build_download_basename(artist, song_title, youtube_id)
-                        file_path = self._ytdlp.download(
-                            youtube_id,
-                            str(output_path),
-                            progress_hook=hook,
-                            basename=basename,
                         )
+                        raw_title = metadata.get("title", title) or title
                         track_dict = self._save_track(
                             youtube_id,
                             raw_title,

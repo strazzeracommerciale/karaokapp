@@ -1,10 +1,11 @@
 """Finestra fullscreen per output HDMI esterno.
 
-Il video VLC è agganciato nativamente (`set_hwnd`) al widget `_video_output`: questo lo
+Il video è agganciato nativamente al widget `_video_output`: questo lo
 trasforma in una finestra nativa che resta SEMPRE sopra gli altri widget Qt della stessa
 finestra. Per mostrare l'annuncio del prossimo cantante (testo) sopra/al posto del video
 si usa quindi una finestra top-level separata (`_AnnouncementOverlay`), che si sovrappone
 in modo affidabile alla superficie video e si nasconde quando la riproduzione parte.
+Colori e corpi dell'annuncio arrivano dal foglio di stile della skin attiva.
 """
 
 import logging
@@ -19,12 +20,13 @@ logger = logging.getLogger(__name__)
 
 
 class _VideoOutputWidget(QWidget):
-    """Widget nero per embed nativo dell'output video VLC su HDMI."""
+    """Widget nero per embed nativo dell'output video su HDMI."""
 
     def __init__(self) -> None:
         """Inizializza l'area video."""
         super().__init__()
-        self.setStyleSheet("background-color: #000000;")
+        self.setObjectName("hdmiVideo")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
 
 class _AnnouncementOverlay(QWidget):
@@ -33,25 +35,26 @@ class _AnnouncementOverlay(QWidget):
     def __init__(self) -> None:
         """Costruisce l'overlay frameless sempre-in-primo-piano."""
         super().__init__(None)
+        self.setObjectName("hdmiOverlay")
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.Tool
         )
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setStyleSheet("background-color: #0b0b0f;")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(60, 60, 60, 60)
         self._singer = QLabel("")
+        self._singer.setObjectName("hdmiSinger")
         self._singer.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._singer.setStyleSheet("color: #4aa3ff; font-size: 60px; font-weight: 700;")
         self._title = QLabel("KaraokeManager")
+        self._title.setObjectName("hdmiTitle")
         self._title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._title.setWordWrap(True)
-        self._title.setStyleSheet("color: #ffffff; font-size: 84px; font-weight: 800;")
         self._next = QLabel("")
+        self._next.setObjectName("hdmiNext")
         self._next.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._next.setStyleSheet("color: #9a9aa6; font-size: 34px;")
         layout.addStretch()
         layout.addWidget(self._singer)
         layout.addWidget(self._title)
@@ -79,9 +82,10 @@ class HdmiWindow(QWidget):
     def __init__(self) -> None:
         """Costruisce la finestra HDMI."""
         super().__init__()
+        self.setObjectName("hdmiWindow")
         self.setWindowTitle("Karaoke HDMI")
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint)
-        self.setStyleSheet("background-color: #000000;")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._overlay = _AnnouncementOverlay()
         self._external_active = False
         self._video_mode = False
@@ -95,7 +99,7 @@ class HdmiWindow(QWidget):
         layout.addWidget(self._video_output)
 
     def video_output_widget(self) -> QWidget:
-        """Restituisce il widget per embed VLC."""
+        """Restituisce il widget per l'embed del video HDMI."""
         return self._video_output
 
     def set_external_active(self, active: bool) -> None:
@@ -110,7 +114,7 @@ class HdmiWindow(QWidget):
         Imposta la modalità video: finché è attiva, i normali aggiornamenti della
         coda NON ripresentano l'overlay annuncio sopra il video (era la causa dello
         schermo 2 che restava sull'annuncio invece di mostrare il brano). Il
-        raise_() forza Windows a ricomporre la superficie VLC dopo che l'overlay,
+        raise_() forza Windows a ricomporre la superficie video dopo che l'overlay,
         rimasto a lungo in primo piano, l'aveva coperta.
         """
         self._video_mode = True

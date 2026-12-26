@@ -22,7 +22,8 @@ UI → Service → Engine → Data. Nessun layer inferiore importa da quelli sup
                                │ astrazione su engine e DB
 ┌──────────────────────────────▼──────────────────────────────────────┐
 │                            ENGINE                                   │
-│  vlc_engine  ytdlp_engine  search_engine  display_manager             │
+│  mpv_engine (Windows)  vlc_engine (macOS)  ytdlp_engine              │
+│  search_engine  display_manager                                     │
 └──────────────────────────────┬──────────────────────────────────────┘
                                │ SQL / file system
 ┌──────────────────────────────▼──────────────────────────────────────┐
@@ -34,6 +35,8 @@ UI → Service → Engine → Data. Nessun layer inferiore importa da quelli sup
 Il punto di ingresso `main.py` costruisce il grafo delle dipendenze, collega i
 segnali Qt e avvia il loop eventi. Non contiene logica di dominio.
 
+Su Windows la riproduzione usa mpv. Su macOS resta VLC.
+
 ---
 
 ## Moduli principali per layer
@@ -42,12 +45,14 @@ segnali Qt e avvia il loop eventi. Non contiene logica di dominio.
 
 | Modulo | Ruolo |
 |--------|-------|
-| `main_window.py` | Finestra principale karaoke: player, coda, ricerca, libreria |
+| `main_window.py` | Finestra principale karaoke: player, coda, ricerca, libreria, tono |
 | `search_widget.py` | Ricerca unificata locale + YouTube (karaoke) |
 | `queue_widget.py` | Visualizzazione e gestione coda sessione |
 | `playlist_widget.py` | CRUD playlist karaoke |
 | `library_widget.py` | Catalogo brani karaoke |
-| `hdmi_window.py` | Output video su monitor esterno |
+| `hdmi_window.py` | Output video su monitor esterno e overlay di annuncio |
+| `skin_service.py` | Skin Classica / Plancia serata, persistenza all'avvio |
+| `theme_service.py` | Tema chiaro/scuro e foglio di stile della skin attiva |
 | `dj_console_window.py` | Finestra DJ autonoma (tab Runtime / Libreria / Playlist / Ricerca) |
 | `dj_runtime_widget.py` | Coda runtime DJ in memoria |
 | `dj_library_widget.py` | Import e scan catalogo DJ |
@@ -58,12 +63,12 @@ segnali Qt e avvia il loop eventi. Non contiene logica di dominio.
 
 | Modulo | Ruolo |
 |--------|-------|
-| `player_service.py` | Riproduzione VLC primario + secondario, segnali track |
+| `player_service.py` | Riproduzione primaria + secondaria, tono, segnali track |
 | `queue_service.py` | Coda karaoke per sessione corrente |
 | `library_service.py` | Catalogo brani, import/scan, filtro `track_type` |
 | `playlist_service.py` | Playlist persistenti con validazione `mode` |
 | `search_service.py` | Ricerca asincrona (worker Qt), trigger download |
-| `download_service.py` | Download yt-dlp in background |
+| `download_service.py` | Download yt-dlp in background, metadati dalla stessa richiesta |
 | `filler_service.py` | Sottofondo automatico tra i brani karaoke |
 | `app_mode_service.py` | Stato condiviso modalità `karaoke` / `dj` |
 | `karaoke_playback_flow.py` | Flow controller comandi playback karaoke |
@@ -75,8 +80,9 @@ segnali Qt e avvia il loop eventi. Non contiene logica di dominio.
 
 | Modulo | Ruolo |
 |--------|-------|
-| `vlc_engine.py` | Wrapper python-vlc, clone istanza secondaria |
-| `ytdlp_engine.py` | Download e conversione media da YouTube |
+| `mpv_engine.py` | Motore Windows: embed `--wid`, cache eventi, tono Rubber Band |
+| `vlc_engine.py` | Wrapper python-vlc, usato su macOS |
+| `ytdlp_engine.py` | Stream, download e metadati YouTube in un solo `extract_info` quando si scarica |
 | `search_engine.py` | Ricerca fuzzy locale + query YouTube per `track_type` |
 | `display_manager.py` | Enumerazione schermi disponibili |
 
@@ -91,15 +97,34 @@ segnali Qt e avvia il loop eventi. Non contiene logica di dominio.
 
 ## Decisioni architetturali
 
-### Dual monitor — VLC secondario `--no-audio`
+### Dual monitor — secondo lettore senza audio
 
-Il player usa due istanze VLC clonate da `vlc_engine.clone()`:
+Il player usa due istanze dello stesso motore:
 
 - **Primario**: audio + video nel widget principale (`MainWindow`)
-- **Secondario**: solo video su `HdmiWindow`, avviato con argomento `--no-audio`
+- **Secondario**: solo video su `HdmiWindow`
 
-Il secondario non usa `set_mute()`: il silenzio è garantito a livello di istanza VLC,
-non tramite controllo runtime del volume. Evita conflitti con il player principale.
+Su Windows `MpvEngine.clone()` crea un secondo processo mpv con `--no-audio`,
+agganciato all'orologio del primario. Su macOS il clone VLC parte con `--no-audio`.
+Il secondario non usa `set_mute()`: il silenzio è garantito all'avvio del lettore.
+
+Alla riaccensione HDMI il secondario riparte dalla posizione del brano in corso.
+Su Windows il processo mpv del secondo schermo non viene chiuso quando il monitor
+si spegne: resta in pausa e, al ritorno, fa un solo salto.
+
+### Tono dal vivo
+
+Solo karaoke, solo Windows. `PlayerService.set_semitones()` arriva a mpv.
+A tono zero Rubber Band è spento. Il primo scostamento inserisce il filtro;
+i clic successivi aggiornano il pitch. L'intervallo è −5…+5 semitoni, senza
+cambiare la velocità. I clic rapidi sono raggruppati (`PITCH_DEBOUNCE_MS`).
+
+### Download YouTube
+
+`DownloadService` scarica il file e legge titolo, artista e durata dalla stessa
+risposta yt-dlp. Il file arriva prima con l'id YouTube, poi prende il nome
+`Artista - Titolo [id]`. `extract_metadata()` resta per l'aggiornamento
+dell'archivio, che non scarica di nuovo il video.
 
 ### Database unico con `track_type`
 
@@ -125,17 +150,26 @@ Un'unica istanza di `AppModeService` è iniettata in `MainWindow`, `DjConsoleWin
 e nei flow controller. Il cambio modalità propaga `mode_changed` a tutti i
 consumatori (pill UI, abilitazione controlli player, guard nei flow).
 
+### Skin e overlay HDMI
+
+`SkinService` ripristina all'avvio la skin salvata alla chiusura. I fogli QSS
+descrivono anche l'overlay HDMI (`hdmiOverlay`, `hdmiTitle`, `hdmiSinger`,
+`hdmiNext`): l'annuncio sul televisore resta scuro e a caratteri grandi.
+
 ---
 
 ## Bootstrap (`main.py`)
 
 Ordine di avvio:
 
-1. Migrazione DB + servizi core (senza player VLC)
-2. `MainWindow` + `HdmiWindow` + coordinatori
-3. Engine VLC/yt-dlp + `SearchService` karaoke e DJ (download condiviso)
+1. Migrazione DB + servizi core (senza player)
+2. `SkinService` + `ThemeService`, poi `MainWindow` + `HdmiWindow` + coordinatori
+3. Engine mpv o VLC + yt-dlp + `SearchService` karaoke e DJ (download condiviso)
 4. `DjConsoleWindow` con tutte le dipendenze
 5. Wiring segnali, `set_player`, `show()`, inizializzazione HDMI
 
-In modalità `--dry-run` VLC è disabilitato; `_DryRunDownloadService` espone gli
-stessi segnali Qt di `DownloadService` per compatibilità con la consolle DJ.
+I lettori DJ e Preparazione partono solo quando si apre la relativa finestra
+o si ascolta un brano.
+
+In modalità `--dry-run` il motore video è disabilitato; `_DryRunDownloadService`
+espone gli stessi segnali Qt di `DownloadService` per compatibilità con la consolle DJ.

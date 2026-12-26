@@ -190,20 +190,30 @@ QCheckBox::indicator:hover {
     border-color: #6ec5e8;
 }
 
+QWidget#hdmiWindow,
+QWidget#hdmiVideo {
+    background-color: #000000;
+}
+
+QWidget#hdmiOverlay {
+    background-color: #0b0b0f;
+}
+
 QLabel#hdmiTitle {
-    font-size: 48px;
-    font-weight: bold;
+    font-size: 84px;
+    font-weight: 800;
     color: #ffffff;
 }
 
 QLabel#hdmiSinger {
-    font-size: 36px;
+    font-size: 60px;
+    font-weight: 700;
     color: #6ec5e8;
 }
 
 QLabel#hdmiNext {
-    font-size: 24px;
-    color: #8fa8c4;
+    font-size: 34px;
+    color: #9a9aa6;
 }
 
 .badge-local {
