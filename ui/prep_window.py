@@ -3,34 +3,20 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QSettings, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QCursor
-from PyQt6.QtWidgets import (
-    QApplication,
-    QDialog,
-    QFileDialog,
-    QHBoxLayout,
-    QLabel,
-    QInputDialog,
-    QMenu,
-    QMessageBox,
-    QPushButton,
-    QTabWidget,
-    QVBoxLayout,
-    QWidget,
-)
-
-from collections.abc import Callable
+from PyQt6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout,
+                             QInputDialog, QLabel, QMenu, QMessageBox,
+                             QPushButton, QTabWidget, QVBoxLayout, QWidget)
 
 import config
-from engines.metadata_refresh_engine import (
-    MetadataRefreshEngine,
-    MetadataRefreshOptions,
-    deserialize_outcomes,
-)
+from engines.metadata_refresh_engine import (MetadataRefreshEngine,
+                                             MetadataRefreshOptions,
+                                             deserialize_outcomes)
 from services.library_transfer_service import LibraryTransferService
 from ui.library_widget import LibraryWidget
 from ui.metadata_refresh_review_dialog import MetadataRefreshReviewDialog
@@ -41,8 +27,8 @@ from ui.track_metadata_dialog import TrackMetadataDialog
 from utils.text import clean_title, format_track_display
 
 if TYPE_CHECKING:
-    from services.download_service import DownloadService
     from services.dj_player_service import DjPlayerService
+    from services.download_service import DownloadService
     from services.library_service import LibraryService
     from services.playlist_service import PlaylistService
     from services.search_service import SearchService
@@ -166,7 +152,9 @@ class PrepWindow(QWidget):
         self._library_widget.refresh_requested.connect(self._on_library_refresh)
         self._library_widget.add_to_playlist_requested.connect(self._on_add_to_playlist)
         self._library_widget.delete_requested.connect(self._on_library_delete_requested)
-        self._library_widget.edit_metadata_requested.connect(self._on_library_edit_metadata)
+        self._library_widget.edit_metadata_requested.connect(
+            self._on_library_edit_metadata
+        )
         self._library_widget.track_selected.connect(self._play_track)
 
         search_widget = self._search_panel.search_widget()
@@ -179,7 +167,9 @@ class PrepWindow(QWidget):
         self._playlist_widget.create_requested.connect(self._on_playlist_create)
         self._playlist_widget.delete_requested.connect(self._on_playlist_delete)
         self._playlist_widget.playlist_changed.connect(self._on_playlist_load_tracks)
-        self._playlist_widget.remove_track_requested.connect(self._on_playlist_remove_track)
+        self._playlist_widget.remove_track_requested.connect(
+            self._on_playlist_remove_track
+        )
         self._playlist_widget.add_track_requested.connect(self._on_playlist_add_track)
         self._playlist_widget.play_track_requested.connect(self._play_track)
 
@@ -336,7 +326,9 @@ class PrepWindow(QWidget):
 
     def _export_library(self, parent: QWidget) -> None:
         if self._transfer is None:
-            QMessageBox.information(parent, "Esporta libreria", "Funzione non disponibile.")
+            QMessageBox.information(
+                parent, "Esporta libreria", "Funzione non disponibile."
+            )
             return
         dest = QFileDialog.getExistingDirectory(
             parent,
@@ -349,7 +341,9 @@ class PrepWindow(QWidget):
             result = self._transfer.export_library(Path(dest))
         except Exception as exc:
             logger.exception("Esportazione libreria fallita")
-            QMessageBox.critical(parent, "Esporta libreria", f"Esportazione non riuscita:\n\n{exc}")
+            QMessageBox.critical(
+                parent, "Esporta libreria", f"Esportazione non riuscita:\n\n{exc}"
+            )
             return
         QMessageBox.information(
             parent,
@@ -369,7 +363,9 @@ class PrepWindow(QWidget):
 
     def _import_library(self, parent: QWidget) -> None:
         if self._transfer is None:
-            QMessageBox.information(parent, "Importa libreria", "Funzione non disponibile.")
+            QMessageBox.information(
+                parent, "Importa libreria", "Funzione non disponibile."
+            )
             return
         source = QFileDialog.getExistingDirectory(
             parent,
@@ -393,7 +389,9 @@ class PrepWindow(QWidget):
             stats = self._transfer.import_library(Path(source))
         except Exception as exc:
             logger.exception("Importazione libreria fallita")
-            QMessageBox.critical(parent, "Importa libreria", f"Importazione non riuscita:\n\n{exc}")
+            QMessageBox.critical(
+                parent, "Importa libreria", f"Importazione non riuscita:\n\n{exc}"
+            )
             return
         self._refresh_library()
         self._refresh_playlists()
@@ -443,12 +441,16 @@ class PrepWindow(QWidget):
             skip_confirmed=True,
         )
         if not self._metadata_engine.start(options):
-            QMessageBox.information(self, "Aggiornamento metadati", "Un aggiornamento è già in corso.")
+            QMessageBox.information(
+                self, "Aggiornamento metadati", "Un aggiornamento è già in corso."
+            )
 
     def _on_metadata_refresh_started(self) -> None:
         self._status_label.setText("Aggiornamento metadati in corso…")
 
-    def _on_metadata_refresh_progress(self, current: int, total: int, label: str) -> None:
+    def _on_metadata_refresh_progress(
+        self, current: int, total: int, label: str
+    ) -> None:
         self._status_label.setText(f"Metadati: {current}/{total} — {label}")
 
     def _on_metadata_refresh_finished(self, stats: dict) -> None:
@@ -484,7 +486,9 @@ class PrepWindow(QWidget):
 
     def _on_metadata_refresh_error(self, message: str) -> None:
         self._status_label.setText("Errore aggiornamento metadati.")
-        QMessageBox.critical(self, "Aggiornamento metadati", f"Operazione interrotta:\n\n{message}")
+        QMessageBox.critical(
+            self, "Aggiornamento metadati", f"Operazione interrotta:\n\n{message}"
+        )
 
     def _on_library_refresh(self, sort: str = "") -> None:
         criterion = sort or self._library_widget.current_sort()
@@ -496,7 +500,9 @@ class PrepWindow(QWidget):
         self._on_library_refresh()
 
     def _refresh_playlists(self) -> None:
-        self._playlist_widget.set_playlists(self._playlist.list_playlists(mode="karaoke"))
+        self._playlist_widget.set_playlists(
+            self._playlist.list_playlists(mode="karaoke")
+        )
 
     def _on_playlist_load_tracks(self, playlist_id: int) -> None:
         tracks = self._playlist.get_tracks(playlist_id)
@@ -540,7 +546,9 @@ class PrepWindow(QWidget):
             return
         playlist_id = chosen.data()
         if playlist_id == -1:
-            name, ok = QInputDialog.getText(self, "Nuova playlist", "Nome della playlist:")
+            name, ok = QInputDialog.getText(
+                self, "Nuova playlist", "Nome della playlist:"
+            )
             if not ok or not name.strip():
                 return
             playlist_id = self._playlist.create(name.strip())
@@ -583,7 +591,9 @@ class PrepWindow(QWidget):
             return
         title = dialog.title_value()
         if not title:
-            QMessageBox.warning(self, "Modifica brano", "Il titolo non può essere vuoto.")
+            QMessageBox.warning(
+                self, "Modifica brano", "Il titolo non può essere vuoto."
+            )
             return
         if self._library.update_track_metadata(track_id, title, dialog.artist_value()):
             self._on_library_refresh()
@@ -601,15 +611,19 @@ class PrepWindow(QWidget):
         self._refresh_playlists()
 
     def closeEvent(self, event) -> None:
-        self._settings.setValue(config.PREP_WINDOW_SETTINGS_GEOMETRY_KEY, self.saveGeometry())
+        self._settings.setValue(
+            config.PREP_WINDOW_SETTINGS_GEOMETRY_KEY, self.saveGeometry()
+        )
         if self._player is not None:
-            self._player.stop()
+            self._player.release()
         self._playback_window.close_playback()
         super().closeEvent(event)
 
     def hideEvent(self, event) -> None:
-        self._settings.setValue(config.PREP_WINDOW_SETTINGS_GEOMETRY_KEY, self.saveGeometry())
+        self._settings.setValue(
+            config.PREP_WINDOW_SETTINGS_GEOMETRY_KEY, self.saveGeometry()
+        )
         if self._player is not None:
-            self._player.stop()
+            self._player.release()
         self._playback_window.close_playback()
         super().hideEvent(event)

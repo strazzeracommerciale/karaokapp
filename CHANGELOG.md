@@ -7,6 +7,10 @@ La versione 3.0.2 è la release corrente.
 
 ## 3.0.2
 
+- Corretto la ricerca locale: compaiono solo i brani con file presente, e restano fuori i titoli che non contengono le parole della ricerca. Prima una riga senza video poteva uscire come `[LOCAL]` e un titolo lontano passava lo stesso.
+- Corretto il download automatico in coda: se il video YouTube non c'è più, resta un solo avviso di riproduzione. Prima si aprivano due finestre per lo stesso errore.
+- Corretto Rimuovi in coda: se nessuna riga è selezionata, toglie il primo brano. Prima il pulsante non faceva nulla.
+- Aggiornato DJ e Preparazione: chiudendo la finestra si spegne anche il processo mpv di quella finestra. Prima restava acceso insieme al karaoke e al sottofondo.
 - Corretto il download YouTube: file e metadati arrivano dalla stessa richiesta di rete. Prima ogni brano leggeva titolo e durata, poi rifaceva la stessa lettura per scaricare. Il file prende il nome Artista - Titolo dopo il download.
 - Aggiornato l'overlay HDMI: colori e corpi dell'annuncio arrivano dai fogli di stile di tema e skin. Prima erano scritti a mano nella finestra del televisore.
 - Aggiornata la documentazione: README, architettura e nota sul tono descrivono mpv su Windows e il cambio di tonalità a brano partito. Su macOS resta VLC, in standby.

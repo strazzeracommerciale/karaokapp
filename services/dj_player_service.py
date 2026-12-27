@@ -66,7 +66,9 @@ class DjPlayerService(QObject):
                     current, item, detail
                 )
             )
-            worker.finished.connect(lambda current=worker: self._drop_resolve_worker(current))
+            worker.finished.connect(
+                lambda current=worker: self._drop_resolve_worker(current)
+            )
             self._resolve_workers.append(worker)
             worker.start()
             return
@@ -87,6 +89,13 @@ class DjPlayerService(QObject):
         self._vlc.stop()
         self._current_track = None
         self._current_path = None
+
+    def release(self) -> None:
+        """Ferma il player e chiude il processo mpv, se il motore lo consente."""
+        self.stop()
+        shutdown = getattr(self._vlc, "shutdown", None)
+        if callable(shutdown):
+            shutdown()
 
     def seek(self, seconds: float) -> None:
         """Salta alla posizione indicata in secondi."""
@@ -156,7 +165,9 @@ class DjPlayerService(QObject):
 
     def _drop_resolve_worker(self, worker: YoutubeResolveWorker) -> None:
         """Toglie dalla lista un worker di risoluzione terminato."""
-        self._resolve_workers = [item for item in self._resolve_workers if item is not worker]
+        self._resolve_workers = [
+            item for item in self._resolve_workers if item is not worker
+        ]
 
     def _resolve_failure_reason(self, track: dict) -> str:
         """Messaggio d'errore leggibile quando la riproduzione non parte."""

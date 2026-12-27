@@ -8,38 +8,19 @@ from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QActionGroup, QCursor, QShowEvent
-from PyQt6.QtWidgets import (
-    QApplication,
-    QFileDialog,
-    QHBoxLayout,
-    QInputDialog,
-    QLabel,
-    QLineEdit,
-    QMainWindow,
-    QMenu,
-    QMessageBox,
-    QPushButton,
-    QSizePolicy,
-    QSplitter,
-    QVBoxLayout,
-    QWidget,
-    QDialog,
-)
+from PyQt6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout,
+                             QInputDialog, QLabel, QLineEdit, QMainWindow,
+                             QMenu, QMessageBox, QPushButton, QSizePolicy,
+                             QSplitter, QVBoxLayout, QWidget)
 
 import config
 from services.app_mode_service import AppModeService
 from services.karaoke_playback_flow import KaraokePlaybackFlow
 from services.queue_service import QueueService
-from services.shortcut_service import (
-    ACTION_PLAY_PAUSE,
-    ACTION_PREVIEW_EXIT,
-    ACTION_PREVIEW_TOGGLE,
-    ACTION_SEEK_BACK,
-    ACTION_SEEK_FORWARD,
-    ACTION_VOLUME_DOWN,
-    ACTION_VOLUME_UP,
-    ShortcutService,
-)
+from services.shortcut_service import (ACTION_PLAY_PAUSE, ACTION_PREVIEW_EXIT,
+                                       ACTION_PREVIEW_TOGGLE, ACTION_SEEK_BACK,
+                                       ACTION_SEEK_FORWARD, ACTION_VOLUME_DOWN,
+                                       ACTION_VOLUME_UP, ShortcutService)
 
 if TYPE_CHECKING:
     from services.download_service import DownloadService
@@ -49,11 +30,12 @@ if TYPE_CHECKING:
     from services.player_service import PlayerService
     from services.search_service import SearchService
     from services.update_service import ReleaseInfo, UpdateService
+
 from ui.filler_source_widget import FillerSourceWidget
 from ui.library_browse_window import LibraryBrowseWindow
 from ui.library_widget import LibraryWidget
-from ui.playlist_widget import PlaylistWidget
 from ui.player_widget import PlayerWidget
+from ui.playlist_widget import PlaylistWidget
 from ui.queue_widget import QueueWidget
 from ui.search_widget import SearchWidget
 from ui.skin_service import SkinService
@@ -122,7 +104,9 @@ class MainWindow(QMainWindow):
         self._build_ui()
         if library_service is not None:
             self._library_browse = LibraryBrowseWindow(library_service)
-            self._library_browse.delete_requested.connect(self._on_library_delete_requested)
+            self._library_browse.delete_requested.connect(
+                self._on_library_delete_requested
+            )
             self._library_browse.track_chosen.connect(self._on_track_selected)
         self._connect_karaoke_flow_signals()
         self._connect_widget_signals()
@@ -187,12 +171,16 @@ class MainWindow(QMainWindow):
         """Imposta un brano DJ come sottofondo (da consolle DJ o picker)."""
         if self._filler is None:
             QMessageBox.information(
-                self, "Sottofondo", "Il sottofondo non è disponibile in questa modalità."
+                self,
+                "Sottofondo",
+                "Il sottofondo non è disponibile in questa modalità.",
             )
             return
         self._filler.set_dj_track(track)
         if not self._filler.has_track():
-            QMessageBox.warning(self, "Sottofondo", "Brano DJ non disponibile come sottofondo.")
+            QMessageBox.warning(
+                self, "Sottofondo", "Brano DJ non disponibile come sottofondo."
+            )
             return
         self._filler_source.set_source_mode("dj_track")
         self._sync_filler_widget_from_service()
@@ -227,7 +215,9 @@ class MainWindow(QMainWindow):
             else [("classic", "Classica"), ("plancia", "Plancia serata")]
         )
         current_skin = (
-            self._skin_service.current_skin() if self._skin_service is not None else "classic"
+            self._skin_service.current_skin()
+            if self._skin_service is not None
+            else "classic"
         )
         for skin_id, label in skins:
             action = skin_menu.addAction(label)
@@ -294,7 +284,9 @@ class MainWindow(QMainWindow):
         filler_row.setContentsMargins(0, 0, 0, 0)
         self._filler_source = FillerSourceWidget()
         self._filler_source.choose_requested.connect(self._on_filler_choose)
-        self._filler_source.dj_playlist_selected.connect(self._on_filler_dj_playlist_selected)
+        self._filler_source.dj_playlist_selected.connect(
+            self._on_filler_dj_playlist_selected
+        )
         self._filler_source.shuffle_toggled.connect(self._on_filler_shuffle_toggled)
         self._filler_source.enabled_toggled.connect(self._on_filler_enabled)
         self._filler_source.volume_changed.connect(self._on_filler_volume)
@@ -470,7 +462,10 @@ class MainWindow(QMainWindow):
         preview = max(260, int(total * 0.28))
         queue = max(180, int(total * 0.22))
         catalog = max(420, total - preview - queue)
-        if self._skin_service is not None and self._skin_service.current_skin() == "plancia":
+        if (
+            self._skin_service is not None
+            and self._skin_service.current_skin() == "plancia"
+        ):
             preview = max(280, int(total * 0.32))
             queue = max(200, int(total * 0.24))
             catalog = max(360, total - preview - queue)
@@ -486,7 +481,10 @@ class MainWindow(QMainWindow):
             (flow.player_reset_requested, self._stage_panel.set_idle),
             (flow.track_info_updated, self._player_widget.set_track_info),
             (flow.track_info_updated, self._on_stage_track_info),
-            (flow.start_save_enabled_changed, self._player_widget.set_start_save_enabled),
+            (
+                flow.start_save_enabled_changed,
+                self._player_widget.set_start_save_enabled,
+            ),
             (flow.track_failed, self._on_flow_track_failed),
         ):
             try:
@@ -573,14 +571,20 @@ class MainWindow(QMainWindow):
         self._library_widget.refresh_requested.connect(self._on_library_refresh)
         self._library_widget.add_to_playlist_requested.connect(self._on_add_to_playlist)
         self._library_widget.delete_requested.connect(self._on_library_delete_requested)
-        self._library_widget.edit_metadata_requested.connect(self._on_library_edit_metadata)
+        self._library_widget.edit_metadata_requested.connect(
+            self._on_library_edit_metadata
+        )
         self._library_widget.set_as_filler_requested.connect(self._on_set_as_filler)
         self._playlist_widget.track_selected.connect(self._on_track_selected)
         self._playlist_widget.create_requested.connect(self._on_playlist_create)
         self._playlist_widget.delete_requested.connect(self._on_playlist_delete)
         self._playlist_widget.playlist_changed.connect(self._on_playlist_load_tracks)
-        self._playlist_widget.enqueue_all_requested.connect(self._on_playlist_enqueue_all)
-        self._playlist_widget.remove_track_requested.connect(self._on_playlist_remove_track)
+        self._playlist_widget.enqueue_all_requested.connect(
+            self._on_playlist_enqueue_all
+        )
+        self._playlist_widget.remove_track_requested.connect(
+            self._on_playlist_remove_track
+        )
         self._player_widget.play_pause_clicked.connect(self._on_play_pause)
         self._player_widget.stop_clicked.connect(self._on_stop)
         self._player_widget.skip_clicked.connect(self._on_skip)
@@ -613,13 +617,17 @@ class MainWindow(QMainWindow):
                     self._player.track_started.disconnect(flow.on_track_started)
                     self._player.track_ended.disconnect(flow.on_track_ended)
                     self._player.track_failed.disconnect(flow.on_track_failed)
-                    self._player.position_updated.disconnect(self._player_widget.update_position)
+                    self._player.position_updated.disconnect(
+                        self._player_widget.update_position
+                    )
                 except TypeError:
                     pass
                 self._player.track_started.connect(flow.on_track_started)
                 self._player.track_ended.connect(flow.on_track_ended)
                 self._player.track_failed.connect(flow.on_track_failed)
-                self._player.position_updated.connect(self._player_widget.update_position)
+                self._player.position_updated.connect(
+                    self._player_widget.update_position
+                )
                 self._player.set_volume(self._player_widget.volume())
         if self._download is not None:
             try:
@@ -723,7 +731,9 @@ class MainWindow(QMainWindow):
             return
         title = dialog.title_value()
         if not title:
-            QMessageBox.warning(self, "Modifica brano", "Il titolo non può essere vuoto.")
+            QMessageBox.warning(
+                self, "Modifica brano", "Il titolo non può essere vuoto."
+            )
             return
         if self._library.update_track_metadata(track_id, title, dialog.artist_value()):
             self._on_library_refresh()
@@ -756,14 +766,18 @@ class MainWindow(QMainWindow):
             playlist_id = playlist["id"]
             action = self._scaletta_menu.addAction(f"Accoda «{name}»")
             action.triggered.connect(
-                lambda _checked=False, pid=playlist_id: self._on_playlist_enqueue_all(pid)
+                lambda _checked=False, pid=playlist_id: self._on_playlist_enqueue_all(
+                    pid
+                )
             )
 
     def _refresh_playlists(self) -> None:
         """Ricarica l'elenco delle playlist karaoke mantenendo la selezione."""
         if self._playlist is None:
             return
-        self._playlist_widget.set_playlists(self._playlist.list_playlists(mode="karaoke"))
+        self._playlist_widget.set_playlists(
+            self._playlist.list_playlists(mode="karaoke")
+        )
         self._refresh_filler_playlists()
 
     def _refresh_filler_playlists(self) -> None:
@@ -822,7 +836,9 @@ class MainWindow(QMainWindow):
             return
         playlist_id = chosen.data()
         if playlist_id == -1:
-            name, ok = QInputDialog.getText(self, "Nuova playlist", "Nome della playlist:")
+            name, ok = QInputDialog.getText(
+                self, "Nuova playlist", "Nome della playlist:"
+            )
             if not ok or not name.strip():
                 return
             playlist_id = self._playlist.create(name.strip())
@@ -955,8 +971,12 @@ class MainWindow(QMainWindow):
         karaoke_active = mode == "karaoke"
         self._mode_karaoke_btn.setChecked(karaoke_active)
         self._mode_dj_btn.setChecked(not karaoke_active)
-        self._mode_karaoke_btn.setObjectName("modeToggleActive" if karaoke_active else "modeToggle")
-        self._mode_dj_btn.setObjectName("modeToggleActive" if not karaoke_active else "modeToggle")
+        self._mode_karaoke_btn.setObjectName(
+            "modeToggleActive" if karaoke_active else "modeToggle"
+        )
+        self._mode_dj_btn.setObjectName(
+            "modeToggleActive" if not karaoke_active else "modeToggle"
+        )
         self._mode_karaoke_btn.style().unpolish(self._mode_karaoke_btn)
         self._mode_karaoke_btn.style().polish(self._mode_karaoke_btn)
         self._mode_dj_btn.style().unpolish(self._mode_dj_btn)
@@ -973,8 +993,12 @@ class MainWindow(QMainWindow):
         self._theme_dark_action.setChecked(not light_active)
         self._theme_light_action.blockSignals(False)
         self._theme_dark_action.blockSignals(False)
-        self._theme_light_btn.setObjectName("themeToggleActive" if light_active else "themeToggle")
-        self._theme_dark_btn.setObjectName("themeToggleActive" if not light_active else "themeToggle")
+        self._theme_light_btn.setObjectName(
+            "themeToggleActive" if light_active else "themeToggle"
+        )
+        self._theme_dark_btn.setObjectName(
+            "themeToggleActive" if not light_active else "themeToggle"
+        )
         self._theme_light_btn.style().unpolish(self._theme_light_btn)
         self._theme_light_btn.style().polish(self._theme_light_btn)
         self._theme_dark_btn.style().unpolish(self._theme_dark_btn)
@@ -1020,7 +1044,9 @@ class MainWindow(QMainWindow):
         if self._player is None:
             return
         current = (
-            self._pitch_pending if self._pitch_pending is not None else self._player.semitones()
+            self._pitch_pending
+            if self._pitch_pending is not None
+            else self._player.semitones()
         )
         self._pitch_pending = max(-5, min(5, current + delta))
         self._player_widget.set_pitch_label(self._pitch_pending)
@@ -1107,7 +1133,9 @@ class MainWindow(QMainWindow):
             return
         labels: list[str] = []
         for track in tracks:
-            labels.append(format_track_display(track.get("title", ""), track.get("artist")))
+            labels.append(
+                format_track_display(track.get("title", ""), track.get("artist"))
+            )
         chosen, ok = QInputDialog.getItem(
             self,
             "Brano DJ sottofondo",
@@ -1182,17 +1210,23 @@ class MainWindow(QMainWindow):
         """Imposta come sottofondo un brano da ricerca/libreria (scaricandolo se serve)."""
         if self._filler is None:
             QMessageBox.information(
-                self, "Sottofondo", "Il sottofondo non è disponibile in questa modalità."
+                self,
+                "Sottofondo",
+                "Il sottofondo non è disponibile in questa modalità.",
             )
             return
         local_path = track.get("local_path") or ""
         if local_path and Path(local_path).exists():
-            self._apply_filler_file_source(local_path, clean_title(track.get("title", "")))
+            self._apply_filler_file_source(
+                local_path, clean_title(track.get("title", ""))
+            )
             return
         youtube_id = track.get("youtube_id")
         if youtube_id and self._download is not None:
             self._pending_filler_youtube_id = youtube_id
-            self._filler_source.set_source_label(f"⏳ {clean_title(track.get('title', ''))}")
+            self._filler_source.set_source_label(
+                f"⏳ {clean_title(track.get('title', ''))}"
+            )
             self._download.enqueue(youtube_id, track.get("title", ""), trigger="filler")
             QMessageBox.information(
                 self,
@@ -1389,11 +1423,19 @@ class MainWindow(QMainWindow):
                     clean_title(track_dict.get("title", "")),
                 )
 
-    def _on_download_error(self, youtube_id: str, message: str) -> None:
-        """Avvisa l'operatore se un download YouTube in background fallisce."""
+    def _on_download_error(
+        self, youtube_id: str, message: str, trigger: str = "manual"
+    ) -> None:
+        """Avvisa l'operatore se un download YouTube chiesto a mano fallisce.
+
+        I download automatici della coda restano nel log: in serata il dialogo
+        di riproduzione basta, senza una seconda finestra sullo stesso video.
+        """
         logger.warning("Download fallito per %s: %s", youtube_id, message)
         if self._queue is not None:
             self._queue_widget.set_queue(self._queue.get_queue())
+        if trigger == "auto":
+            return
         QMessageBox.warning(
             self,
             "Download non riuscito",

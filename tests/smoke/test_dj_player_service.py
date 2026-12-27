@@ -28,7 +28,17 @@ def test_set_volume_clamps() -> None:
     vlc.set_volume.assert_called_with(100)
 
 
+def test_release_shuts_down_engine() -> None:
+    """Alla chiusura della consolle il motore mpv viene spento."""
+    vlc = MagicMock()
+    service = DjPlayerService(vlc)
+    service.release()
+    vlc.stop.assert_called()
+    vlc.shutdown.assert_called()
+
+
 if __name__ == "__main__":
     test_import_and_instantiate()
     test_set_volume_clamps()
+    test_release_shuts_down_engine()
     print("OK")

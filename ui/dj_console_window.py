@@ -5,17 +5,9 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QSettings, Qt, pyqtSignal
-from PyQt6.QtWidgets import (
-    QHBoxLayout,
-    QInputDialog,
-    QLabel,
-    QMessageBox,
-    QPushButton,
-    QSplitter,
-    QTabWidget,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QMessageBox,
+                             QPushButton, QSplitter, QTabWidget, QVBoxLayout,
+                             QWidget)
 
 import config
 from ui.dj_library_widget import DjLibraryWidget
@@ -123,7 +115,9 @@ class DjConsoleWindow(QWidget):
         self._mode_karaoke_btn = QPushButton("Karaoke")
         self._mode_karaoke_btn.setObjectName("modeToggle")
         self._mode_karaoke_btn.setCheckable(True)
-        self._mode_karaoke_btn.clicked.connect(lambda: self._app_mode.set_mode("karaoke"))
+        self._mode_karaoke_btn.clicked.connect(
+            lambda: self._app_mode.set_mode("karaoke")
+        )
         bar.addWidget(self._mode_karaoke_btn)
 
         self._mode_dj_btn = QPushButton("DJ")
@@ -158,21 +152,29 @@ class DjConsoleWindow(QWidget):
         self._player_widget.seek_requested.connect(self._on_seek)
         self._player_widget.volume_changed.connect(self._on_volume)
 
-        self._runtime_widget.save_as_playlist_requested.connect(self._on_save_runtime_as_playlist)
+        self._runtime_widget.save_as_playlist_requested.connect(
+            self._on_save_runtime_as_playlist
+        )
 
         self._library_widget.refresh_requested.connect(self._refresh_library)
         self._library_widget.import_paths_selected.connect(self._on_import_paths)
         self._library_widget.scan_requested.connect(self._on_scan_library)
         self._library_widget.track_selected.connect(self._add_track_to_runtime)
         self._library_widget.delete_requested.connect(self._on_library_delete_requested)
-        self._library_widget.set_as_filler_requested.connect(self.dj_filler_track_requested.emit)
+        self._library_widget.set_as_filler_requested.connect(
+            self.dj_filler_track_requested.emit
+        )
 
         self._playlist_widget.create_requested.connect(self._on_playlist_create)
         self._playlist_widget.delete_requested.connect(self._on_playlist_delete)
         self._playlist_widget.playlist_changed.connect(self._on_playlist_load_tracks)
-        self._playlist_widget.load_to_runtime_requested.connect(self._on_playlist_load_runtime)
+        self._playlist_widget.load_to_runtime_requested.connect(
+            self._on_playlist_load_runtime
+        )
         self._playlist_widget.track_selected.connect(self._add_track_to_runtime)
-        self._playlist_widget.remove_track_requested.connect(self._on_playlist_remove_track)
+        self._playlist_widget.remove_track_requested.connect(
+            self._on_playlist_remove_track
+        )
 
         self._search_widget.search_requested.connect(self._on_search_requested)
         self._search_widget.track_selected.connect(self._on_search_track_selected)
@@ -227,11 +229,13 @@ class DjConsoleWindow(QWidget):
             self.restoreGeometry(geometry)
 
     def hideEvent(self, event) -> None:
-        """Salva geometria quando la finestra viene nascosta."""
+        """Salva geometria e chiude mpv DJ quando la consolle si nasconde."""
         self._settings.setValue(
             config.DJ_CONSOLE_SETTINGS_GEOMETRY_KEY,
             self.saveGeometry(),
         )
+        if self._player is not None:
+            self._player.release()
         super().hideEvent(event)
 
     def _sync_mode_pills(self, mode: str) -> None:
@@ -239,8 +243,12 @@ class DjConsoleWindow(QWidget):
         karaoke_active = mode == "karaoke"
         self._mode_karaoke_btn.setChecked(karaoke_active)
         self._mode_dj_btn.setChecked(not karaoke_active)
-        self._mode_karaoke_btn.setObjectName("modeToggleActive" if karaoke_active else "modeToggle")
-        self._mode_dj_btn.setObjectName("modeToggleActive" if not karaoke_active else "modeToggle")
+        self._mode_karaoke_btn.setObjectName(
+            "modeToggleActive" if karaoke_active else "modeToggle"
+        )
+        self._mode_dj_btn.setObjectName(
+            "modeToggleActive" if not karaoke_active else "modeToggle"
+        )
         self._mode_karaoke_btn.style().unpolish(self._mode_karaoke_btn)
         self._mode_karaoke_btn.style().polish(self._mode_karaoke_btn)
         self._mode_dj_btn.style().unpolish(self._mode_dj_btn)
@@ -259,7 +267,9 @@ class DjConsoleWindow(QWidget):
     def _refresh_library(self, sort: str = "") -> None:
         """Ricarica la libreria DJ."""
         criterion = sort or self._library_widget.current_sort()
-        self._library_widget.set_tracks(self._library.list_tracks(criterion, track_type="dj"))
+        self._library_widget.set_tracks(
+            self._library.list_tracks(criterion, track_type="dj")
+        )
 
     def _refresh_playlists(self) -> None:
         """Ricarica l'elenco playlist DJ."""
@@ -292,7 +302,9 @@ class DjConsoleWindow(QWidget):
     def _on_search_results(self, results: list[dict]) -> None:
         """Mostra i risultati e abilita load more se applicabile."""
         yt_count = sum(1 for track in results if track.get("source") == "youtube")
-        can_load_more = bool(self._last_search_query) and yt_count >= self._last_yt_limit
+        can_load_more = (
+            bool(self._last_search_query) and yt_count >= self._last_yt_limit
+        )
         self._search_widget.set_results(results, can_load_more)
 
     def _on_search_track_selected(self, track: dict) -> None:
@@ -363,7 +375,9 @@ class DjConsoleWindow(QWidget):
         tracks = self._playlist.get_tracks(playlist_id)
         self._runtime.load_tracks(tracks)
         self._tabs.setCurrentWidget(self._runtime_widget)
-        logger.info("Runtime DJ caricato da playlist id=%s (%d brani)", playlist_id, len(tracks))
+        logger.info(
+            "Runtime DJ caricato da playlist id=%s (%d brani)", playlist_id, len(tracks)
+        )
 
     def _on_playlist_remove_track(self, playlist_id: int, track_id: int) -> None:
         """Rimuove un brano dalla playlist DJ e ricarica la lista."""
@@ -389,7 +403,9 @@ class DjConsoleWindow(QWidget):
             if track_id is not None and self._playlist.add_track(playlist_id, track_id):
                 added += 1
         self._refresh_playlists()
-        logger.info("Runtime salvato come playlist '%s' (%d brani)", name.strip(), added)
+        logger.info(
+            "Runtime salvato come playlist '%s' (%d brani)", name.strip(), added
+        )
 
     def _on_track_info_updated(self, title: str, artist: object) -> None:
         """Aggiorna l'header dal flow DJ."""

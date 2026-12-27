@@ -2,16 +2,45 @@
 
 import logging
 import sqlite3
+from pathlib import Path
 from typing import Literal
 
 import yt_dlp
 from rapidfuzz import fuzz, process
 
 import config
+from utils.name_normalize import normalize_name
 
 logger = logging.getLogger(__name__)
 
 TrackType = Literal["karaoke", "dj"]
+
+_MIN_TOKEN_LEN = 3
+_SEARCH_STOPWORDS = frozenset(
+    {
+        "karaoke",
+        "version",
+        "versione",
+        "base",
+        "basi",
+        "testo",
+        "lyrics",
+        "lyric",
+        "official",
+        "video",
+        "audio",
+        "con",
+        "per",
+        "una",
+        "uno",
+        "del",
+        "della",
+        "dei",
+        "delle",
+        "the",
+        "and",
+    }
+)
 
 
 class SearchEngine:
@@ -39,21 +68,29 @@ class SearchEngine:
         """True se la ricerca YouTube è attiva per questa istanza."""
         return self._enable_youtube
 
-    def search_local(self, query: str, track_type: TrackType | None = None) -> list[dict]:
+    def search_local(
+        self, query: str, track_type: TrackType | None = None
+    ) -> list[dict]:
         """Cerca nel catalogo locale con rapidfuzz su title+artist.
 
         Filtra per `track_type` (default: tipo configurato all'istanza).
+        Restituisce solo brani con file presente, e scarta i fuzzy deboli
+        che non coprono le parole significative della query.
         """
         if not query.strip():
             return []
         effective_type = track_type or self._track_type
         rows = self._conn.execute(
-            """SELECT id, title, artist, local_path, source, duration_sec, track_type
+            """SELECT id, title, artist, local_path, source, duration_sec,
+                      track_type, youtube_id
                FROM tracks WHERE track_type = ?""",
             (effective_type,),
         ).fetchall()
         candidates: list[tuple[str, dict]] = []
         for row in rows:
+            local_path = row["local_path"] or ""
+            if not local_path or not Path(local_path).exists():
+                continue
             label = f"{row['title']} {row['artist'] or ''}".strip()
             candidates.append(
                 (
@@ -62,10 +99,11 @@ class SearchEngine:
                         "id": row["id"],
                         "title": row["title"],
                         "artist": row["artist"],
-                        "local_path": row["local_path"],
+                        "local_path": local_path,
                         "source": row["source"],
                         "duration_sec": row["duration_sec"],
                         "track_type": row["track_type"],
+                        "youtube_id": row["youtube_id"],
                     },
                 )
             )
@@ -79,7 +117,9 @@ class SearchEngine:
             score_cutoff=config.FUZZY_THRESHOLD,
         )
         results: list[dict] = []
-        for _label, score, index in matches:
+        for label, score, index in matches:
+            if not _query_tokens_covered(query, label):
+                continue
             item = candidates[index][1].copy()
             item["score"] = score
             results.append(item)
@@ -167,3 +207,33 @@ class SearchEngine:
             item["origin"] = "youtube"
             item["track_type"] = effective_type
         return local_results + youtube_results
+
+
+def _significant_tokens(text: str) -> list[str]:
+    """Parole della query utili al confronto, senza rumore karaoke."""
+    tokens: list[str] = []
+    for token in normalize_name(text).split():
+        if len(token) < _MIN_TOKEN_LEN or token in _SEARCH_STOPWORDS:
+            continue
+        tokens.append(token)
+    return tokens
+
+
+def _token_matches_label(token: str, label_norm: str, words: list[str]) -> bool:
+    """True se il token compare nel titolo/artista, anche con un piccolo scarto."""
+    if token in label_norm:
+        return True
+    for word in words:
+        if fuzz.ratio(token, word) >= config.FUZZY_THRESHOLD:
+            return True
+    return False
+
+
+def _query_tokens_covered(query: str, label: str) -> bool:
+    """True se ogni parola significativa della query è nel brano."""
+    tokens = _significant_tokens(query)
+    if not tokens:
+        return True
+    label_norm = normalize_name(label)
+    words = label_norm.split()
+    return all(_token_matches_label(token, label_norm, words) for token in tokens)

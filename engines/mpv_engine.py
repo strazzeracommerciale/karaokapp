@@ -157,7 +157,9 @@ class _Pipe:
             self.request_id += 1
             request_id = self.request_id
             payload = (
-                json.dumps({"command": list(args), "request_id": request_id}).encode("utf-8")
+                json.dumps({"command": list(args), "request_id": request_id}).encode(
+                    "utf-8"
+                )
                 + b"\n"
             )
             written = wintypes.DWORD()
@@ -194,11 +196,15 @@ class _Pipe:
 
     def _drain(self) -> list[dict]:
         available = wintypes.DWORD()
-        self.kernel.PeekNamedPipe(self.handle, None, 0, None, ctypes.byref(available), None)
+        self.kernel.PeekNamedPipe(
+            self.handle, None, 0, None, ctypes.byref(available), None
+        )
         if available.value:
             chunk = ctypes.create_string_buffer(available.value)
             read = wintypes.DWORD()
-            self.kernel.ReadFile(self.handle, chunk, available.value, ctypes.byref(read), None)
+            self.kernel.ReadFile(
+                self.handle, chunk, available.value, ctypes.byref(read), None
+            )
             self.buffer += chunk.raw[: read.value]
         messages: list[dict] = []
         while b"\n" in self.buffer:
@@ -242,9 +248,7 @@ class MpvEngine:
             role = "video"
         MpvEngine._role_seq += 1
         self._role = f"{role}-{MpvEngine._role_seq}"
-        self._pipe_name = (
-            rf"\\.\pipe\mpv-app-{ctypes.windll.kernel32.GetCurrentProcessId()}-{self._role}"
-        )
+        self._pipe_name = rf"\\.\pipe\mpv-app-{ctypes.windll.kernel32.GetCurrentProcessId()}-{self._role}"
         self._proc: subprocess.Popen[bytes] | None = None
         self._pipe: _Pipe | None = None
         self._hwnd: int | None = None
@@ -343,7 +347,9 @@ class MpvEngine:
             return
         self._ensure_process(self._hwnd)
         self._command("set_property", "loop-file", "inf" if loop else "no")
-        fresh_stop = self._stopped_at > 0 and (time.monotonic() - self._stopped_at) < 0.5
+        fresh_stop = (
+            self._stopped_at > 0 and (time.monotonic() - self._stopped_at) < 0.5
+        )
         same_file = (
             self._no_audio
             and self._has_media
@@ -359,7 +365,11 @@ class MpvEngine:
         self._drift_hits = 0
         self._reset_cache(start_time)
         if same_file:
-            logger.info("Secondo schermo già sul brano, salto a %.3f: %s", start_time, self._role)
+            logger.info(
+                "Secondo schermo già sul brano, salto a %.3f: %s",
+                start_time,
+                self._role,
+            )
             self.seek(start_time)
             if self._leader is not None and not self._drift_timer.isActive():
                 self._drift_timer.start()
@@ -371,14 +381,18 @@ class MpvEngine:
         self._path = path_or_url
         self._has_media = True
         self._paused = False
-        self._command("set_property", "audio-files", [audio_url] if audio_url else [], timeout=1.5)
+        self._command(
+            "set_property", "audio-files", [audio_url] if audio_url else [], timeout=1.5
+        )
         if self._pitch:
             self._apply_pitch(timeout=1.5)
         self._command("set_property", "mute", self._muted, timeout=1.5)
         self._command("set_property", "volume", self._volume, timeout=1.5)
         if self._leader is not None and not self._drift_timer.isActive():
             self._drift_timer.start()
-        logger.info("mpv carica %s (start=%.3f, ruolo=%s)", path_or_url, start_time, self._role)
+        logger.info(
+            "mpv carica %s (start=%.3f, ruolo=%s)", path_or_url, start_time, self._role
+        )
 
     def play(self) -> None:
         self._ensure_process(self._hwnd)
@@ -387,7 +401,11 @@ class MpvEngine:
         self._command("set_property", "pause", False)
         if self._position_callback is not None or self._end_callback is not None:
             self._position_timer.start()
-        if self._leader is not None and self._has_media and not self._drift_timer.isActive():
+        if (
+            self._leader is not None
+            and self._has_media
+            and not self._drift_timer.isActive()
+        ):
             self._drift_timer.start()
 
     def pause(self) -> None:
@@ -467,6 +485,9 @@ class MpvEngine:
         pipe = self._pipe
         self._proc = None
         self._pipe = None
+        self._has_media = False
+        self._path = None
+        self._paused = True
         self._position_timer.stop()
         self._drift_timer.stop()
         self._stop_poller()
@@ -641,7 +662,8 @@ class MpvEngine:
             self._command("observe_property", _OBSERVE_EOF, "eof-reached"),
         ]
         self._observing = all(
-            reply is not None and reply.get("error") in (None, "success") for reply in replies
+            reply is not None and reply.get("error") in (None, "success")
+            for reply in replies
         )
         if not self._observing:
             logger.warning("Osservazione proprietà mpv non attiva (%s)", self._role)
@@ -688,7 +710,11 @@ class MpvEngine:
         self._poll_stop.set()
         poller = self._poller
         self._poller = None
-        if poller is not None and poller.is_alive() and poller is not threading.current_thread():
+        if (
+            poller is not None
+            and poller.is_alive()
+            and poller is not threading.current_thread()
+        ):
             poller.join(timeout=1.0)
 
     def _poll_loop(self) -> None:

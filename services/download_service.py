@@ -17,7 +17,8 @@ from services.artist_registry_service import ArtistRegistryService
 from services.song_catalog import lookup_song_in_title
 from utils.text import build_download_basename
 from utils.track_metadata import resolve_artist_title
-from utils.win_priority import lower_current_thread_priority, lower_ffmpeg_children
+from utils.win_priority import (lower_current_thread_priority,
+                                lower_ffmpeg_children)
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +29,14 @@ _DOWNLOAD_ATTEMPTS = 3
 def is_retryable_download_error(message: str) -> bool:
     """True se l'errore YouTube è spesso transitorio e vale un nuovo tentativo."""
     lowered = message.lower()
-    markers = ("403", "429", "timed out", "timeout", "unable to download", "temporarily")
+    markers = (
+        "403",
+        "429",
+        "timed out",
+        "timeout",
+        "unable to download",
+        "temporarily",
+    )
     return any(marker in lowered for marker in markers)
 
 
@@ -69,11 +77,19 @@ def download_track_file(
         artist, song_title = found
         metadata_confirmed = True
     else:
-        artist, song_title = resolve_artist_title(raw_title, metadata, registry=artist_registry)
+        artist, song_title = resolve_artist_title(
+            raw_title, metadata, registry=artist_registry
+        )
         metadata_confirmed = False
     basename = build_download_basename(artist, song_title, youtube_id)
     final_path = finalize_download_path(Path(downloaded), basename)
-    return str(final_path), metadata, artist, song_title or raw_title, metadata_confirmed
+    return (
+        str(final_path),
+        metadata,
+        artist,
+        song_title or raw_title,
+        metadata_confirmed,
+    )
 
 
 class _DownloadWorker(QThread):
@@ -115,12 +131,18 @@ class _DownloadWorker(QThread):
             trigger = item.get("trigger", "manual")
             track_type: TrackType = item.get("track_type", "karaoke")
             try:
-                output_path = config.DJ_DOWNLOAD_DIR if track_type == "dj" else config.DOWNLOAD_DIR
+                output_path = (
+                    config.DJ_DOWNLOAD_DIR
+                    if track_type == "dj"
+                    else config.DOWNLOAD_DIR
+                )
                 output_path.mkdir(parents=True, exist_ok=True)
 
                 def hook(d: dict) -> None:
                     if d.get("status") == "downloading":
-                        total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                        total = (
+                            d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                        )
                         downloaded = d.get("downloaded_bytes", 0)
                         percent = int(downloaded * 100 / total) if total > 0 else 0
                         self.progress.emit(youtube_id, percent)
@@ -168,7 +190,9 @@ class _DownloadWorker(QThread):
                             continue
                         break
                 if last_error is not None or track_dict is None:
-                    raise last_error or RuntimeError(f"Download non riuscito: {youtube_id}")
+                    raise last_error or RuntimeError(
+                        f"Download non riuscito: {youtube_id}"
+                    )
                 self.complete.emit(youtube_id, track_dict)
             except Exception as exc:
                 logger.error("Download fallito per %s: %s", youtube_id, exc)
@@ -272,7 +296,7 @@ class DownloadService(QObject):
 
     download_progress = pyqtSignal(str, int)
     download_complete = pyqtSignal(str, dict)
-    download_error = pyqtSignal(str, str)
+    download_error = pyqtSignal(str, str, str)
 
     def __init__(
         self,
@@ -352,8 +376,10 @@ class DownloadService(QObject):
 
     @pyqtSlot(str, str)
     def _on_error(self, youtube_id: str, message: str) -> None:
-        """Segna errore e emette segnale."""
+        """Segna errore e emette segnale con il trigger del download."""
+        trigger = "manual"
         for item in self._pending:
             if item["youtube_id"] == youtube_id:
                 item["status"] = "error"
-        self.download_error.emit(youtube_id, message)
+                trigger = str(item.get("trigger") or "manual")
+        self.download_error.emit(youtube_id, message, trigger)

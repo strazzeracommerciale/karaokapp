@@ -4,16 +4,8 @@ import logging
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import (
-    QLabel,
-    QListWidget,
-    QListWidgetItem,
-    QMenu,
-    QPushButton,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt6.QtWidgets import (QLabel, QListWidget, QListWidgetItem, QMenu,
+                             QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from utils.text import format_track_display
 
@@ -116,6 +108,8 @@ class SearchWidget(QWidget):
         self._results_list.clear()
         for track in results:
             origin = track.get("origin", track.get("source", "local"))
+            if origin == "local" and not _has_local_file(track):
+                origin = "youtube"
             badge = {"local": "[LOCAL]", "youtube": "[YT]"}.get(origin, "[?]")
             label = f"{badge} {format_track_display(track.get('title', ''), track.get('artist'))}"
             item = QListWidgetItem(label)

@@ -3,17 +3,9 @@
 import logging
 
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
-from PyQt6.QtWidgets import (
-    QAbstractItemView,
-    QHBoxLayout,
-    QLabel,
-    QListWidget,
-    QListWidgetItem,
-    QMenu,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel,
+                             QListWidget, QListWidgetItem, QMenu, QPushButton,
+                             QVBoxLayout, QWidget)
 
 from utils.text import format_track_display
 
@@ -132,6 +124,9 @@ class QueueWidget(QWidget):
     def _on_remove_clicked(self) -> None:
         """Emette remove_requested per l'elemento selezionato."""
         item = self._list.currentItem()
+        if item is None and self._list.count() > 0:
+            item = self._list.item(0)
+            self._list.setCurrentItem(item)
         if item is None:
             return
         queue_id = item.data(Qt.ItemDataRole.UserRole)
@@ -194,7 +189,9 @@ class QueueWidget(QWidget):
             return
         super().keyPressEvent(event)
 
-    def _on_rows_moved(self, _parent, start: int, _end: int, _dest, dest_row: int) -> None:
+    def _on_rows_moved(
+        self, _parent, start: int, _end: int, _dest, dest_row: int
+    ) -> None:
         """Emette reorder_requested dopo drag-and-drop.
 
         Usa lo snapshot `self._items` (ordine pre-spostamento) per ricavare il

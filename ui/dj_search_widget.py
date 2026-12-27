@@ -3,20 +3,12 @@
 import logging
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import (
-    QHBoxLayout,
-    QLabel,
-    QLineEdit,
-    QListWidget,
-    QListWidgetItem,
-    QMenu,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget,
+                             QListWidgetItem, QMenu, QPushButton, QVBoxLayout,
+                             QWidget)
 
 import config
-from ui.search_widget import _is_youtube_stream_only
+from ui.search_widget import _has_local_file, _is_youtube_stream_only
 from utils.text import format_track_display
 
 logger = logging.getLogger(__name__)
@@ -71,7 +63,9 @@ class DjSearchWidget(QWidget):
         self._empty_label = QLabel("Nessun risultato.")
         self._empty_label.setVisible(False)
         layout.addWidget(self._empty_label)
-        hint = QLabel("Doppio click su [YT]: anteprima · tasto destro: aggiungi o salva")
+        hint = QLabel(
+            "Doppio click su [YT]: anteprima · tasto destro: aggiungi o salva"
+        )
         hint.setObjectName("mutedLabel")
         layout.addWidget(hint)
 
@@ -103,6 +97,8 @@ class DjSearchWidget(QWidget):
         self._results_list.clear()
         for track in results:
             origin = track.get("origin", track.get("source", "local"))
+            if origin == "local" and not _has_local_file(track):
+                origin = "youtube"
             badge = {"local": "[LOCAL]", "youtube": "[YT]"}.get(origin, "[?]")
             label = f"{badge} {format_track_display(track.get('title', ''), track.get('artist'))}"
             item = QListWidgetItem(label)
@@ -124,7 +120,9 @@ class DjSearchWidget(QWidget):
             track = item.data(_TRACK_DATA_ROLE)
             if track and track.get("youtube_id") == youtube_id:
                 artist = track.get("artist", "") or ""
-                item.setText(f"[DL] {format_track_display(track.get('title', ''), artist)}")
+                item.setText(
+                    f"[DL] {format_track_display(track.get('title', ''), artist)}"
+                )
 
     def _on_item_double_clicked(self, item: QListWidgetItem) -> None:
         """YouTube non scaricato: anteprima; altrimenti aggiunge al runtime."""
