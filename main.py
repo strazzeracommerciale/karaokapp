@@ -22,9 +22,9 @@ from services.playlist_service import PlaylistService
 from services.queue_service import QueueService
 from services.search_service import SearchService
 from ui.dj_console_window import DjConsoleWindow
-from ui.prep_window import PrepWindow
 from ui.hdmi_window import HdmiWindow
 from ui.main_window import MainWindow
+from ui.prep_window import PrepWindow
 from ui.skin_service import SkinService
 from ui.theme_service import ThemeService
 
@@ -159,7 +159,9 @@ def _refresh_metadata(args: argparse.Namespace) -> int:
 def _migrate_paths(old_root: str, new_root: str | None = None) -> int:
     """Aggiorna i percorsi assoluti nel DB dopo copia dati su un altro PC."""
     old = Path(old_root).expanduser().resolve()
-    new = Path(new_root).expanduser().resolve() if new_root else config.BASE_DIR.resolve()
+    new = (
+        Path(new_root).expanduser().resolve() if new_root else config.BASE_DIR.resolve()
+    )
     if not old.is_dir():
         print(f"Errore: cartella origine non trovata: {old}", file=sys.stderr)
         return 1
@@ -234,12 +236,39 @@ def _toggle_prep_window(prep_window: PrepWindow) -> None:
 
 def _cleanup() -> None:
     """Shutdown pulito: lettori mpv e connessione DB."""
-    if sys.platform == "win32":
+    if sys.platform in {"win32", "darwin"}:
         from engines.mpv_engine import MpvEngine
 
         MpvEngine.shutdown_all()
     db_core.close()
     logger.info("Shutdown completato")
+
+
+def _qt_platform_plugin_name() -> str | None:
+    """Nome del plugin Qt della piattaforma corrente, se noto."""
+    if sys.platform == "win32":
+        return "qwindows.dll"
+    if sys.platform == "darwin":
+        return "libqcocoa.dylib"
+    return None
+
+
+def _qt_platform_plugin_present() -> bool:
+    """True se il plugin Qt della piattaforma è nel bundle frozen."""
+    name = _qt_platform_plugin_name()
+    if name is None:
+        return True
+    roots = (
+        config.BUNDLE_DIR,
+        config.INSTALL_DIR,
+        config.INSTALL_DIR / "_internal",
+        config.INSTALL_DIR.parent / "Frameworks",
+    )
+    for root in roots:
+        candidate = root / "PyQt6" / "Qt6" / "plugins" / "platforms" / name
+        if candidate.is_file():
+            return True
+    return False
 
 
 def _verify_standalone_bundle() -> str | None:
@@ -248,33 +277,46 @@ def _verify_standalone_bundle() -> str | None:
         return None
 
     missing: list[str] = []
-    vlc_dir = config.INSTALL_DIR / "vlc"
-    for name in ("libvlc.dll", "libvlccore.dll"):
-        if not (vlc_dir / name).is_file():
-            missing.append(f"  • vlc\\{name}")
-    plugins = vlc_dir / "plugins"
-    if not plugins.is_dir() or not any(plugins.iterdir()):
-        missing.append("  • vlc\\plugins\\ (moduli di decodifica video/audio)")
-    ffmpeg = config.INSTALL_DIR / "bin" / "ffmpeg.exe"
-    if not ffmpeg.is_file():
-        missing.append("  • bin\\ffmpeg.exe (download da YouTube)")
-    qt_platform = (
-        config.BUNDLE_DIR / "PyQt6" / "Qt6" / "plugins" / "platforms" / "qwindows.dll"
-    )
-    if not qt_platform.is_file():
+    if sys.platform == "darwin":
+        mpv_bin = config.INSTALL_DIR / "mpv.app" / "Contents" / "MacOS" / "mpv"
+        if not mpv_bin.is_file():
+            missing.append("  • mpv.app (riproduzione e tono dal vivo)")
+        ffmpeg = config.INSTALL_DIR / "bin" / "ffmpeg"
+        if not ffmpeg.is_file():
+            missing.append("  • bin/ffmpeg (download da YouTube)")
+        updater = config.INSTALL_DIR / "apply_update_mac.sh"
+        if not updater.is_file():
+            missing.append("  • apply_update_mac.sh (aggiornamenti)")
+    else:
+        vlc_dir = config.INSTALL_DIR / "vlc"
+        for name in ("libvlc.dll", "libvlccore.dll"):
+            if not (vlc_dir / name).is_file():
+                missing.append(f"  • vlc\\{name}")
+        plugins = vlc_dir / "plugins"
+        if not plugins.is_dir() or not any(plugins.iterdir()):
+            missing.append("  • vlc\\plugins\\ (moduli di decodifica video/audio)")
+        ffmpeg = config.INSTALL_DIR / "bin" / "ffmpeg.exe"
+        if not ffmpeg.is_file():
+            missing.append("  • bin\\ffmpeg.exe (download da YouTube)")
+    if not _qt_platform_plugin_present():
         missing.append("  • interfaccia grafica Qt (installazione incompleta)")
 
     if not missing:
         return None
 
     install = config.INSTALL_DIR
+    reinstall = (
+        "Reinstalla KaraokeManager.app (non copiare solo l'eseguibile)."
+        if sys.platform == "darwin"
+        else "Reinstalla con KaraokeManager-Setup.exe (non copiare solo il file .exe)."
+    )
     return (
         "Installazione incompleta o danneggiata.\n\n"
         "Mancano questi file nella cartella del programma:\n"
         + "\n".join(missing)
         + f"\n\nCartella installazione:\n  {install}\n\n"
-        "Reinstalla con KaraokeManager-Setup.exe (non copiare solo il file .exe).\n"
-        "Se il problema persiste, disinstalla e reinstalla da zero."
+        + reinstall
+        + "\nSe il problema persiste, disinstalla e reinstalla da zero."
     )
 
 
@@ -292,13 +334,17 @@ def main() -> int:
         return _refresh_metadata(args)
     _install_crash_logger()
     _setup_logging()
-    logger.info("Avvio %s v%s (dry_run=%s)", config.APP_NAME, config.APP_VERSION, args.dry_run)
+    logger.info(
+        "Avvio %s v%s (dry_run=%s)", config.APP_NAME, config.APP_VERSION, args.dry_run
+    )
 
     bundle_error = _verify_standalone_bundle()
     if bundle_error:
         logger.error("Bundle incompleto:\n%s", bundle_error)
         app = QApplication(sys.argv)
-        QMessageBox.critical(None, "KaraokeManager — installazione incompleta", bundle_error)
+        QMessageBox.critical(
+            None, "KaraokeManager — installazione incompleta", bundle_error
+        )
         return 1
 
     app = QApplication(sys.argv)
@@ -330,6 +376,7 @@ def main() -> int:
     vlc_prep_engine = None
     dj_player_service = None
     player_service = None
+    filler_service = None
     search_service: SearchService | None = None
     dj_search_service: SearchService | None = None
     download_service: object | None = None
@@ -367,7 +414,7 @@ def main() -> int:
         from services.player_service import PlayerService
 
         try:
-            if sys.platform == "win32":
+            if sys.platform in {"win32", "darwin"}:
                 from engines.mpv_engine import MpvEngine
 
                 playback_engine = MpvEngine
@@ -464,6 +511,8 @@ def main() -> int:
         transfer_service=transfer_service,
         player_service=prep_player_service,
     )
+    if filler_service is not None:
+        prep_window.set_filler_service(filler_service)
     main_window.dj_console_toggle_requested.connect(
         lambda: _toggle_dj_console(dj_console_window, dj_player_service)
     )
@@ -475,9 +524,11 @@ def main() -> int:
         lambda: prep_window.import_library_dialog(main_window)
     )
     prep_window.library_changed.connect(main_window.on_library_data_changed)
-    dj_console_window.dj_filler_track_requested.connect(main_window.apply_dj_filler_track)
+    dj_console_window.dj_filler_track_requested.connect(
+        main_window.apply_dj_filler_track
+    )
 
-    if sys.platform == "win32" and not args.dry_run:
+    if sys.platform in {"win32", "darwin"} and not args.dry_run:
         from services.update_service import UpdateService, update_client_enabled
 
         update_service = UpdateService()
@@ -486,6 +537,9 @@ def main() -> int:
             update_service.schedule_startup_check()
 
     main_window.show()
+    if sys.platform == "darwin":
+        # Sul Mac la finestra 1200x800 lasciava il desktop visibile e l'anteprima staccata.
+        main_window.showMaximized()
     app.processEvents()
 
     if not args.dry_run and player_service is not None:
@@ -498,7 +552,7 @@ def main() -> int:
             lambda widget: prep_player_service.bind_output_widget(widget)
         )
 
-    queue_service.queue_updated.connect(main_window.queue_widget().set_queue)
+    queue_service.queue_updated.connect(main_window.refresh_queue_display)
     external_coordinator.connect_signals(app, main_window.external_toggle_requested)
     external_coordinator.initialize()
 
@@ -514,6 +568,7 @@ class _DryRunDownloadService(QObject):
 
     download_progress = pyqtSignal(str, int)
     download_complete = pyqtSignal(str, dict)
+    download_error = pyqtSignal(str, str, str)
 
     def enqueue(
         self,

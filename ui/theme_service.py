@@ -1,6 +1,7 @@
 """Gestione temi UI (chiaro A / scuro B) e fogli di stile per skin."""
 
 import logging
+import sys
 from typing import Literal
 
 from PyQt6.QtCore import QObject, QSettings, pyqtSignal
@@ -19,6 +20,28 @@ _THEME_FILES: dict[tuple[str, ThemeId], str] = {
     ("plancia", "light"): "style_plancia_a.qss",
     ("plancia", "dark"): "style_plancia_b.qss",
 }
+_PLATFORM_FONTS = {
+    "darwin": 'font-family: ".AppleSystemUIFont", "Helvetica Neue", Arial;',
+    "win32": 'font-family: "Segoe UI", Arial;',
+}
+
+
+def _apply_platform_fonts(stylesheet: str) -> str:
+    """Sostituisce i font del foglio con quelli presenti sul sistema corrente."""
+    replacement = _PLATFORM_FONTS.get(sys.platform)
+    if replacement is None:
+        return stylesheet
+    lines: list[str] = []
+    for line in stylesheet.splitlines():
+        if "font-family:" in line:
+            indent = line[: len(line) - len(line.lstrip())]
+            lines.append(f"{indent}{replacement}")
+        else:
+            lines.append(line)
+    rewritten = "\n".join(lines)
+    if stylesheet.endswith("\n"):
+        rewritten += "\n"
+    return rewritten
 
 
 def load_stylesheet(theme: ThemeId, skin: str = config.UI_SKIN_CLASSIC) -> str:
@@ -28,11 +51,11 @@ def load_stylesheet(theme: ThemeId, skin: str = config.UI_SKIN_CLASSIC) -> str:
         filename = _THEME_FILES[(config.UI_SKIN_CLASSIC, config.UI_THEME_DEFAULT)]
     path = config.ASSETS_DIR / filename
     if path.exists():
-        return path.read_text(encoding="utf-8")
+        return _apply_platform_fonts(path.read_text(encoding="utf-8"))
     fallback = config.ASSETS_DIR / "style.qss"
     if fallback.exists():
         logger.warning("QSS %s non trovato, fallback su style.qss", filename)
-        return fallback.read_text(encoding="utf-8")
+        return _apply_platform_fonts(fallback.read_text(encoding="utf-8"))
     logger.error("Nessun foglio di stile trovato per skin %s tema %s", skin, theme)
     return ""
 

@@ -106,8 +106,34 @@ def test_token_coverage_requires_significant_words() -> None:
     assert not _query_tokens_covered("883 Come mai karaoke", "Max Pezzali karaoke")
 
 
+def test_search_keeps_match_beyond_default_fuzzy_limit() -> None:
+    """Il brano giusto resta visibile anche se altri titoli occupano i primi posti fuzzy."""
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        conn = _make_db(folder)
+        for index in range(8):
+            path = folder / f"decoy{index}.mp4"
+            path.write_bytes(b"fake")
+            conn.execute(
+                """INSERT INTO tracks
+                   (title, artist, local_path, source, duration_sec, track_type, youtube_id)
+                   VALUES (?, ?, ?, 'youtube', 180, 'karaoke', ?)""",
+                (
+                    f"Canzone di prova {index}",
+                    "Artista di prova",
+                    str(path),
+                    f"d{index}",
+                ),
+            )
+        conn.commit()
+        engine = SearchEngine(conn, enable_youtube=False)
+        titles = [item["title"] for item in engine.search_local("occhi di gatto")]
+        assert titles == ["Occhi di gatto"]
+
+
 if __name__ == "__main__":
     test_search_skips_tracks_without_file()
     test_search_rejects_unrelated_fuzzy_hits()
     test_token_coverage_requires_significant_words()
+    test_search_keeps_match_beyond_default_fuzzy_limit()
     print("ok")

@@ -2,7 +2,7 @@
 """Spec PyInstaller per KaraokeManager (.app macOS).
 
 Eseguire via build/build_macos.sh su un Mac.
-Impostare KM_TARGET_ARCH=universal2|arm64|x86_64 (default: universal2).
+Impostare KM_TARGET_ARCH=arm64|x86_64|universal2 (default: arm64).
 """
 
 import os
@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 import config as km_config
 
 APP_VERSION = km_config.APP_VERSION
-TARGET_ARCH = os.environ.get("KM_TARGET_ARCH", "universal2")
+TARGET_ARCH = os.environ.get("KM_TARGET_ARCH", "arm64")
 _arch = None if TARGET_ARCH in ("", "native") else TARGET_ARCH
 
 block_cipher = None
@@ -25,20 +25,25 @@ block_cipher = None
 pyqt_datas, pyqt_binaries, pyqt_hidden = collect_all("PyQt6")
 yt_datas, yt_binaries, yt_hidden = collect_all("yt_dlp")
 
+_datas = [
+    (str(ROOT / "assets" / "style.qss"), "assets"),
+    (str(ROOT / "assets" / "style_a.qss"), "assets"),
+    (str(ROOT / "assets" / "style_b.qss"), "assets"),
+    (str(ROOT / "assets" / "style_plancia_a.qss"), "assets"),
+    (str(ROOT / "assets" / "style_plancia_b.qss"), "assets"),
+    (str(ROOT / "db" / "schema.sql"), "db"),
+    *pyqt_datas,
+    *yt_datas,
+]
+_seed = ROOT / "data" / "seeds" / "known_artists.txt"
+if _seed.is_file():
+    _datas.append((str(_seed), "data/seeds"))
+
 a = Analysis(
     [str(ROOT / "main.py")],
     pathex=[str(ROOT)],
     binaries=pyqt_binaries + yt_binaries,
-    datas=[
-        (str(ROOT / "assets" / "style.qss"), "assets"),
-        (str(ROOT / "assets" / "style_a.qss"), "assets"),
-        (str(ROOT / "assets" / "style_b.qss"), "assets"),
-        (str(ROOT / "assets" / "style_plancia_a.qss"), "assets"),
-        (str(ROOT / "assets" / "style_plancia_b.qss"), "assets"),
-        (str(ROOT / "db" / "schema.sql"), "db"),
-        *pyqt_datas,
-        *yt_datas,
-    ],
+    datas=_datas,
     hiddenimports=[
         "vlc",
         "rapidfuzz",

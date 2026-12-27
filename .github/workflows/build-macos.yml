@@ -1,7 +1,6 @@
 # Build macOS — IN STANDBY (non usare in produzione)
 #
-# La distribuzione macOS è sospesa: richiede troppa gestione manuale
-# (Gatekeeper, architetture Intel/ARM, VLC bundled) per l'uso interno attuale.
+# La distribuzione macOS resta manuale: Gatekeeper e mpv.app vanno preparati sul Mac.
 # Windows resta la piattaforma supportata (build_windows.ps1 + Setup.exe).
 #
 # Per riattivare in futuro: decommentare i trigger "push" qui sotto.
@@ -41,13 +40,12 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install ffmpeg and VLC
+      - name: Install ffmpeg
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
         run: |
           brew install ffmpeg
-          brew install --cask vlc
-          test -d "/Applications/VLC.app"
+          test -x "$(command -v ffmpeg)"
 
       - name: Build .app and .dmg
         run: |

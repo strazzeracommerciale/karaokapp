@@ -112,7 +112,6 @@ class LibraryWidget(QWidget):
         self._list.setObjectName("libraryTrackList")
         self._list.setMinimumHeight(160)
         self._list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self._list.setAlternatingRowColors(True)
         self._list.itemDoubleClicked.connect(self._on_item_double_clicked)
         self._list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._list.customContextMenuRequested.connect(self._on_context_menu)
@@ -214,8 +213,7 @@ class LibraryWidget(QWidget):
         return [
             track
             for track in self._all_tracks
-            if self._filter
-            in f"{track.get('title', '')} {track.get('artist') or ''}".lower()
+            if self._filter in f"{track.get('title', '')} {track.get('artist') or ''}".lower()
         ]
 
     def _render(self) -> None:

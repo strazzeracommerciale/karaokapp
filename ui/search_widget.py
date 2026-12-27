@@ -4,8 +4,16 @@ import logging
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import (QLabel, QListWidget, QListWidgetItem, QMenu,
-                             QPushButton, QSizePolicy, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 from utils.text import format_track_display
 
@@ -123,12 +131,13 @@ class SearchWidget(QWidget):
         """Disabilita il pulsante durante il caricamento di altri risultati."""
         self._load_more_btn.setEnabled(False)
 
-    def mark_downloading(self, youtube_id: str) -> None:
-        """Aggiorna il badge di un risultato in download."""
+    def mark_downloading(self, youtube_id: str, percent: int | None = None) -> None:
+        """Aggiorna il badge di un risultato in download, con percentuale se nota."""
+        badge = "[DL]" if percent is None else f"[DL {int(percent)}%]"
         for index in range(self._results_list.count()):
             item = self._results_list.item(index)
             track = item.data(256)
             if track and track.get("youtube_id") == youtube_id:
                 item.setText(
-                    f"[DL] {format_track_display(track.get('title', ''), track.get('artist'))}"
+                    f"{badge} {format_track_display(track.get('title', ''), track.get('artist'))}"
                 )

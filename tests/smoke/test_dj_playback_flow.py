@@ -129,6 +129,8 @@ def test_stop_preserves_runtime_index() -> None:
     """Stop ferma il player senza resettare l'indice runtime."""
     flow, runtime, player, filler = _make_flow(2)
 
+    listener = _FlowListener()
+    flow.track_info_updated.connect(listener.on_track_info)
     flow.play_pause()
     flow.stop()
 
@@ -136,6 +138,7 @@ def test_stop_preserves_runtime_index() -> None:
     assert flow.is_playback_active() is False
     assert player.stop_count == 1
     assert filler.start_count == 1
+    assert listener.titles[-1] == "Nessun brano"
 
 
 def test_skip_advances_to_next_track() -> None:

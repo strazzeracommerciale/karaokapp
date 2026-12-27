@@ -3,10 +3,20 @@
 import logging
 
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
-from PyQt6.QtWidgets import (QAbstractItemView, QHBoxLayout, QLabel,
-                             QListWidget, QListWidgetItem, QMenu, QPushButton,
-                             QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QProgressBar,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
+import config
 from utils.text import format_track_display
 
 logger = logging.getLogger(__name__)
@@ -38,6 +48,24 @@ class QueueWidget(QWidget):
         self._next_btn.clicked.connect(self.next_singer_clicked.emit)
         header.addWidget(self._next_btn)
         layout.addLayout(header)
+        self._download_banner = QWidget()
+        self._download_banner.setObjectName("downloadBanner")
+        banner_layout = QVBoxLayout(self._download_banner)
+        banner_layout.setContentsMargins(0, 0, 0, 4)
+        banner_layout.setSpacing(2)
+        self._download_label = QLabel("")
+        self._download_label.setObjectName("downloadBannerLabel")
+        self._download_label.setWordWrap(True)
+        self._download_bar = QProgressBar()
+        self._download_bar.setObjectName("downloadProgress")
+        self._download_bar.setRange(0, 100)
+        self._download_bar.setValue(0)
+        self._download_bar.setTextVisible(False)
+        self._download_bar.setFixedHeight(config.DOWNLOAD_PROGRESS_BAR_HEIGHT)
+        banner_layout.addWidget(self._download_label)
+        banner_layout.addWidget(self._download_bar)
+        self._download_banner.hide()
+        layout.addWidget(self._download_banner)
         self._list = QListWidget()
         self._list.setObjectName("queueList")
         self._list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
@@ -82,7 +110,7 @@ class QueueWidget(QWidget):
                 "done": "✓",
                 "skipped": "⏭",
             }.get(item.get("status", "waiting"), "•")
-            dl_suffix = "" if item.get("ready", True) else "  ⏬ in download"
+            dl_suffix = self._download_suffix(item)
             singer = item.get("singer_name", "Anonimo")
             title = format_track_display(item.get("title", ""), item.get("artist"))
             if self._card_mode:
@@ -99,6 +127,40 @@ class QueueWidget(QWidget):
             if selected_id is not None and item.get("queue_id") == selected_id:
                 self._list.setCurrentItem(list_item)
         self._list.blockSignals(False)
+
+    def set_download_banner(
+        self, text: str, percent: int | None = None, *, visible: bool = True
+    ) -> None:
+        """Mostra o nasconde la riga di avanzamento download sopra la coda."""
+        if not visible or not text:
+            self._download_banner.hide()
+            return
+        self._download_label.setText(text)
+        if percent is None:
+            self._download_bar.hide()
+        else:
+            self._download_bar.show()
+            self._download_bar.setValue(max(0, min(100, int(percent))))
+        self._download_banner.show()
+
+    def download_banner_text(self) -> str:
+        """Testo corrente del banner download, vuoto se nascosto."""
+        if self._download_banner.isHidden():
+            return ""
+        return self._download_label.text()
+
+    @staticmethod
+    def _download_suffix(item: dict) -> str:
+        """Suffisso di riga: percentuale, errore o niente se il file è pronto."""
+        if item.get("ready", True):
+            return ""
+        state = item.get("download_state")
+        if state == "error":
+            return "  non scaricato"
+        percent = item.get("download_percent")
+        if percent is None:
+            return "  in download"
+        return f"  {int(percent)}%"
 
     def set_card_mode(self, enabled: bool) -> None:
         """Nella skin Plancia mostra cantante e brano su due righe."""

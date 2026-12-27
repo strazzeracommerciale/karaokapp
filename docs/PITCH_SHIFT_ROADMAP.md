@@ -3,11 +3,11 @@
 ## Scope
 Solo modalità karaoke. Non si applica alla modalità DJ.
 
-Su Windows il tono si cambia durante la riproduzione, senza preparare un file
+Su Windows e macOS il tono si cambia durante la riproduzione, senza preparare un file
 temporaneo e senza cambiare la velocità del brano.
 
 ## Motore
-Su Windows la riproduzione karaoke usa mpv con Rubber Band.
+Su Windows e macOS la riproduzione karaoke usa mpv con Rubber Band.
 
 - Intervallo: da −5 a +5 semitoni
 - A tono 0 il filtro è spento: l'audio originale non viene rielaborato
@@ -27,8 +27,7 @@ così la voce non sale di timbro insieme alla nota.
 4. mpv applica Rubber Band sul lettore che ha l'audio
 5. Il secondo schermo resta senza audio e segue la posizione del primario
 
-Su macOS, in standby, la riproduzione resta su VLC e il tono dal vivo non è
-il flusso operativo.
+Su macOS la riproduzione karaoke usa lo stesso mpv con Rubber Band.
 
 ## Cosa non si fa più
 La prima ipotesi era un pre-processing con pedalboard prima di passare il file

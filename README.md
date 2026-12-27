@@ -2,7 +2,7 @@
 
 ![Python](https://img.shields.io/badge/Python-3.12-blue)
 ![PyQt6](https://img.shields.io/badge/PyQt6-6.7-green)
-![mpv](https://img.shields.io/badge/mpv-Windows-orange)
+![mpv](https://img.shields.io/badge/mpv-Windows%20%2F%20macOS-orange)
 ![License](https://img.shields.io/badge/License-MIT-lightgrey)
 
 Applicazione desktop professionale per la gestione di serate karaoke e DJ.
@@ -29,7 +29,7 @@ Sviluppo su Windows:
 - ffmpeg (richiesto da yt-dlp per unire audio e video)
 - VLC 64-bit sul PC di build: il pacchetto Windows include ancora le librerie VLC
 
-Su macOS, in standby, la riproduzione resta su VLC.
+Su macOS la riproduzione usa mpv, come su Windows.
 
 ## Installazione (sviluppo)
 
@@ -103,7 +103,7 @@ Pubblicare una release:
 
 1. Allinea `APP_VERSION` in `config.py` e `build/installer.iss`.
 2. Esegui `python build/update_package.py verify --dist dist/KaraokeManager`.
-3. Commit, push, tag `v3.0.2` (o successivo), push del tag.
+3. Commit, push, tag `v3.0.3` (o successivo), push del tag.
 4. Se il repo è privato, imposta il secret `KAROKAPP_UPDATE_TOKEN`.
 5. Il workflow `release-windows.yml` allega `KaraokeManager-Setup.exe`, `manifest.json` e l'eventuale delta alla GitHub Release.
 
@@ -115,15 +115,15 @@ Per VLC installato in percorso non standard: `.\build\build_windows.ps1 -VlcPath
 
 ## Tono dal vivo
 
-In karaoke, su Windows, il tono si cambia a brano partito. Il primo scostamento accende Rubber Band in mpv; i clic successivi aggiornano solo il pitch. Tornare a zero spegne il filtro, così l'originale non viene rielaborato. Dettaglio: [`docs/PITCH_SHIFT_ROADMAP.md`](docs/PITCH_SHIFT_ROADMAP.md).
+In karaoke, su Windows e macOS, il tono si cambia a brano partito. Il primo scostamento accende Rubber Band in mpv; i clic successivi aggiornano solo il pitch. Tornare a zero spegne il filtro, così l'originale non viene rielaborato. Dettaglio: [`docs/PITCH_SHIFT_ROADMAP.md`](docs/PITCH_SHIFT_ROADMAP.md).
 
-## macOS — in standby
+## macOS
 
-La release macOS è **sospesa**. Su Mac compaiono troppi ostacoli (Gatekeeper, VLC Intel vs Apple Silicon, strumenti di sviluppo) rispetto al tempo disponibile.
+Un Mac Apple Silicon scarica il programma dalla release GitHub:
 
-**Piattaforma supportata per l'uso operativo: Windows** (`KaraokeManager-Setup.exe`).
+**https://github.com/strazzeracommerciale/karaokapp/releases/latest**
 
-Il codice resta cross-platform (`python main.py` in sviluppo su Mac resta possibile, con VLC). Script e workflow GitHub per il `.dmg` restano nel repo ma la build **non parte più automaticamente**; si riprenderà solo se servirà davvero.
+Apri `KaraokeManager-3.0.3-macOS-arm64.dmg`, trascina KaraokeManager in Applicazioni, poi tasto destro → Apri. I dati restano in `~/Library/Application Support/KaraokeManager/`. Dettagli: [`docs/INSTALL_MACOS.md`](docs/INSTALL_MACOS.md). La riproduzione usa mpv, come su Windows, compreso il tono dal vivo.
 
 ## Struttura del progetto
 
@@ -133,7 +133,7 @@ Architettura a 4 layer:
 |-------|----------|----------------|
 | **UI** | `ui/` | Widget PyQt6, finestre, segnali utente |
 | **Service** | `services/` | Logica applicativa, orchestrazione, stato |
-| **Engine** | `engines/` | mpv su Windows, VLC su macOS, yt-dlp, ricerca fuzzy, display |
+| **Engine** | `engines/` | mpv su Windows e macOS, yt-dlp, ricerca fuzzy, display |
 | **Data** | `db/` | Schema SQLite, migrazioni, persistenza |
 
 Documentazione dettagliata: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)

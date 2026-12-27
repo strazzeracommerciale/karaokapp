@@ -11,16 +11,26 @@ import logging
 import sys
 from collections.abc import Callable
 
-from engines.vlc_bootstrap import configure_vlc_library
-
-configure_vlc_library()
-import vlc
 from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QWidget
 
 import config
+from engines.vlc_bootstrap import configure_vlc_library
 
 logger = logging.getLogger(__name__)
+_vlc_module = None
+
+
+def _vlc():
+    """Carica libVLC solo quando serve un motore VLC, non all'import."""
+    global _vlc_module
+    if _vlc_module is None:
+        configure_vlc_library()
+        import vlc
+
+        _vlc_module = vlc
+    return _vlc_module
+
 
 # YouTube rifiuta spesso il download del flusso se lo User-Agent non è un browser.
 _HTTP_VLC_ARGS = (
@@ -38,7 +48,10 @@ class VlcEngine:
         `extra_args` permette opzioni libVLC aggiuntive (es. "--no-video" per un
         player solo-audio usato come sottofondo, così VLC non apre una finestra video).
         """
-        self._instance = vlc.Instance("--no-video-title-show", *_HTTP_VLC_ARGS, *extra_args)
+        vlc = _vlc()
+        self._instance = vlc.Instance(
+            "--no-video-title-show", *_HTTP_VLC_ARGS, *extra_args
+        )
         self._player = self._instance.media_player_new()
         self._output_widget: QWidget | None = None
         self._position_callback: Callable[[float], None] | None = None
@@ -47,7 +60,9 @@ class VlcEngine:
         self._position_timer.setInterval(500)
         self._position_timer.timeout.connect(self._emit_position)
         event_manager = self._player.event_manager()
-        event_manager.event_attach(vlc.EventType.MediaPlayerEndReached, self._on_end_reached)
+        event_manager.event_attach(
+            vlc.EventType.MediaPlayerEndReached, self._on_end_reached
+        )
 
     def clone(self) -> "VlcEngine":
         """Crea un secondo player VLC dedicato all'output video HDMI.
@@ -59,6 +74,7 @@ class VlcEngine:
         argomenti di inizializzazione diversi.
         """
         secondary = VlcEngine.__new__(VlcEngine)
+        vlc = _vlc()
         secondary._instance = vlc.Instance(
             "--no-video-title-show",
             "--no-audio",
@@ -121,7 +137,7 @@ class VlcEngine:
         """
         media = self._instance.media_new(path_or_url)
         if audio_url:
-            media.slaves_add(vlc.MediaSlaveType.audio, 4, audio_url)
+            media.slaves_add(_vlc().MediaSlaveType.audio, 4, audio_url)
         if loop:
             media.add_option("input-repeat=65535")
         if start_time > 0:
@@ -186,7 +202,7 @@ class VlcEngine:
         if self._position_callback is not None:
             self._position_callback(self.get_position())
 
-    def _on_end_reached(self, _event: vlc.Event) -> None:
+    def _on_end_reached(self, _event: object) -> None:
         """Gestisce la fine naturale del brano."""
         self._position_timer.stop()
         if self._end_callback is not None:

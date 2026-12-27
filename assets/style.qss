@@ -1,7 +1,7 @@
 /* KaraokeManager — tema B: blu profondo colorato (celeste → blu) */
 
 * {
-    font-family: ".AppleSystemUIFont", "Helvetica Neue", sans-serif;
+    font-family: ".AppleSystemUIFont", "Helvetica Neue", "Segoe UI", Arial;
     color: #e8f0fa;
 }
 
@@ -344,4 +344,24 @@ QScrollBar::handle:horizontal:hover {
 
 QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
     width: 0;
+}
+
+QWidget#downloadBanner {
+    background: transparent;
+}
+
+QLabel#downloadBannerLabel {
+    color: #c5ddf0;
+    font-size: 11px;
+}
+
+QProgressBar#downloadProgress {
+    background-color: #234568;
+    border: none;
+    border-radius: 3px;
+}
+
+QProgressBar#downloadProgress::chunk {
+    background-color: #6ec5e8;
+    border-radius: 3px;
 }

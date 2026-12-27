@@ -10,6 +10,7 @@ _DOCS = (
     ROOT / "README.md",
     ROOT / "docs" / "ARCHITECTURE.md",
     ROOT / "docs" / "PITCH_SHIFT_ROADMAP.md",
+    ROOT / "docs" / "BUILD_MACOS.md",
 )
 
 
@@ -18,7 +19,9 @@ def test_docs_describe_windows_mpv_and_live_pitch() -> None:
     for path in _DOCS:
         text = path.read_text(encoding="utf-8")
         assert "mpv" in text.lower(), f"{path.name} non cita mpv"
-        assert "tono" in text.lower() or "pitch" in text.lower(), f"{path.name} non cita il tono"
+        assert (
+            "tono" in text.lower() or "pitch" in text.lower()
+        ), f"{path.name} non cita il tono"
 
 
 def test_pitch_doc_is_live_not_offline_preprocess() -> None:
@@ -31,11 +34,11 @@ def test_pitch_doc_is_live_not_offline_preprocess() -> None:
 
 
 def test_architecture_names_windows_and_macos_engines() -> None:
-    """L'architettura distingue mpv su Windows e VLC su macOS."""
+    """L'architettura indica mpv su Windows e macOS."""
     text = (ROOT / "docs" / "ARCHITECTURE.md").read_text(encoding="utf-8")
     assert "mpv_engine.py" in text
     assert "vlc_engine.py" in text
-    assert "Su Windows la riproduzione usa mpv" in text
+    assert "Su Windows e macOS la riproduzione usa mpv" in text
     assert "--no-audio" in text
 
 

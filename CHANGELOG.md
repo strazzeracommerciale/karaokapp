@@ -3,10 +3,35 @@
 Lavoro sulla copia locale. Ogni versione elenca cosa è stato aggiornato, aggiunto o corretto
 rispetto alla precedente. La pubblicazione su GitHub avviene solo quando viene chiesta.
 
-La versione 3.0.2 è la release corrente.
+La versione 3.0.3 è la release corrente.
 
-## 3.0.2
+## 3.0.3
 
+- Aggiunto in coda l'avanzamento del download YouTube: percentuale sulla riga e una barra sottile sotto il titolo, così si vede se il brano è pronto prima di farlo partire. Prima compariva solo «in download», senza sapere quanto mancava.
+- Corretto l'uso senza rete: ricerca, download e stream YouTube si fermano dopo un timeout breve. I brani locali restano cercabili e riproducibili, e la coda segnala che YouTube non è raggiungibile senza bloccare la serata.
+- Aggiunto il pacchetto macOS: un Mac Apple Silicon scarica `KaraokeManager-3.0.3-macOS-arm64.dmg` dalla release GitHub, apre il disco e trascina KaraokeManager in Applicazioni. Prima la release pubblica aveva solo l'installer Windows.
+- Debito tecnico per la prossima sessione: sul Mac, durante prove automatiche con dump profondi dell'interfaccia, Python 3.12 è uscito due volte con SIGSEGV in libqcocoa. Va analizzato, individuata la causa e trovata la soluzione per evitarlo. L'uso normale dell'interfaccia non ha riprodotto il crash; se il processo cade, i lettori mpv possono restare accesi.
+- Corretto Play/Pause a riposo: se non c'è un brano karaoke, il sottofondo continua. Prima il pulsante lo metteva in pausa e la musica restava muta.
+- Corretto Stop nella consolle DJ: titolo e artista tornano a «Nessun brano». Prima restava visibile l'ultimo brano fermato.
+- Corretto l'ascolto in Preparazione: il sottofondo si mette in pausa e riprende allo stop. Prima le due musiche potevano sovrapporsi, e dopo un altro stop il sottofondo restava spento.
+- Corretto il sottofondo: se il karaoke parte e si ferma durante la dissolvenza, la musica di pausa riprende. Prima restava in pausa a volume zero, perché la ripresa veniva ignorata finché il fade non era finito.
+- Corretto le frecce su macOS: destra e sinistra spostano il brano, su e giù cambiano il volume. Prima Qt le leggeva come tasti del tastierino e le scorciatoie non partivano.
+- Corretto il controllo aggiornamenti su macOS: se manca il pacchetto, l'avviso indica il dmg Mac. Prima il log cercava l'installer Windows.
+- Corretto Sfoglia libreria: ogni riga mostra di nuovo titolo e artista. Prima, sul Mac, una riga sì e una no restava coperta da un riquadro bianco.
+- Corretto l'avvio su macOS: la finestra principale si apre a schermo intero e l'anteprima resta agganciata al riquadro video. A brano fermo le finestre mpv spariscono, e al riavvio il televisore torna coperto. Prima il programma restava in una finestra piccola e mpv, sul Retina, nasceva a metà misura e restava a galleggiare sul desktop.
+- Aggiornato l'audio di karaoke e sottofondo: mpv parte muto, si sblocca solo quando CoreAudio sta davvero sul jack analogico e ci torna in silenzio se il sistema o un cambio dispositivo prova a spostarlo. Prima la proprietà di mpv poteva restare sul jack mentre il TV riceveva l'audio, e reimpostare lo stesso dispositivo non riagganciava l'uscita.
+- Corretto il monitor esterno su macOS: da quando è acceso la finestra del televisore sta sopra la menu bar, così spariscono File, Modifica e il desktop. Prima quelle voci restavano visibili in alto.
+- Corretto il video su macOS: il televisore resta sullo Space normale, mpv nasce già su quello schermo senza `--wid` e copre l'immagine. Prima il fullscreen nativo e `--wid` lasciavano la finestra fuori schermo, e il TV restava nero.
+- Aggiunto su macOS lo stesso motore mpv di Windows: socket Unix, video incorporato, tono dal vivo da −5 a +5 e clone senza audio per il secondo schermo. Prima fuori da Windows partiva VLC e i controlli del tono restavano spenti.
+- Corretto l'avvio su macOS: libVLC si carica solo se serve un motore VLC. Prima il VLC Intel installato sul Mac bloccava l'avvio anche con mpv.
+- Corretto la chiusura su macOS: chiudere la finestra principale spegne anche mpv. Prima il processo usciva senza cleanup e il lettore restava acceso.
+- Corretto la ricerca locale: una query come «occhi di gatto» trova il brano anche in una libreria grande. Prima restavano solo i primi cinque titoli fuzzy, spesso scartati, e il risultato giusto spariva.
+- Aggiornata la skin Plancia: su macOS usa i font di sistema Apple, con Segoe UI di riserva su Windows. Prima Qt cercava Segoe UI, assente sul Mac, e perdeva tempo a sostituirla.
+- Aggiornati i fogli di stile: su macOS l'interfaccia usa i font Apple, su Windows Segoe UI. Prima Qt cercava famiglie assenti e perdeva tempo a sostituirle.
+- Corretto l'avvio del pacchetto macOS: il controllo iniziale cerca mpv.app e ffmpeg. Prima pretendeva le librerie VLC e ffmpeg.exe, quindi l'app frozen sul Mac si sarebbe fermata subito.
+- Aggiornata la build macOS: il pacchetto `.app` include mpv.app e ffmpeg arm64. Prima copiava VLC e non poteva riprodurre con tono dal vivo.
+- Aggiunto su macOS il pulsante Aggiorna: scarica il `.dmg` della release e sostituisce l'app dopo la chiusura, senza toccare libreria e database. Prima gli aggiornamenti online esistevano solo su Windows.
+- Aggiornata la documentazione: README, architettura e nota sul tono descrivono mpv anche su macOS.
 - Corretto la ricerca locale: compaiono solo i brani con file presente, e restano fuori i titoli che non contengono le parole della ricerca. Prima una riga senza video poteva uscire come `[LOCAL]` e un titolo lontano passava lo stesso.
 - Corretto il download automatico in coda: se il video YouTube non c'è più, resta un solo avviso di riproduzione. Prima si aprivano due finestre per lo stesso errore.
 - Corretto Rimuovi in coda: se nessuna riga è selezionata, toglie il primo brano. Prima il pulsante non faceva nulla.
@@ -26,6 +51,9 @@ La versione 3.0.2 è la release corrente.
 - Aggiornato il cambio di tono: i clic rapidi si raggruppano e l'etichetta mostra il valore che mpv ha davvero accettato.
 - Corretto il ritorno del secondo schermo: alla riaccensione il video parte dalla posizione del brano in corso, senza passare da zero.
 - Corretto ricerca e YouTube: una nuova ricerca non aspetta più quella precedente, lo stream si risolve in background, ogni thread usa la propria connessione al database e download/ffmpeg lavorano a priorità più bassa della riproduzione.
+
+## 3.0.2
+
 - Corretto l'audio a tonalità originale: Rubber Band resta spento finché non si cambia il tono, così la voce non viene rielaborata.
 - Corretto il secondo schermo: usa la decodifica hardware e, se il brano è già caricato, salta al punto giusto invece di restare indietro. Prima, su questo portatile, il video TV si bloccava e poi saltava anche di decine di secondi.
 - Aggiornato il cambio di tono: il filtro si ricostruisce ancora, perché mpv non accetta il cambio al volo, ma parte solo quando il tono non è zero e il secondo schermo non occupa più il processore in software.

@@ -57,6 +57,7 @@ class SearchEngine:
         self._conn = db_conn
         self._track_type = track_type
         self._enable_youtube = enable_youtube
+        self._youtube_search_failed = False
         if yt_search_prefix is not None:
             self._yt_prefix = yt_search_prefix
         elif track_type == "dj":
@@ -67,6 +68,10 @@ class SearchEngine:
     def youtube_enabled(self) -> bool:
         """True se la ricerca YouTube è attiva per questa istanza."""
         return self._enable_youtube
+
+    def youtube_search_failed(self) -> bool:
+        """True se l'ultima ricerca YouTube è fallita per rete o timeout."""
+        return self._youtube_search_failed
 
     def search_local(
         self, query: str, track_type: TrackType | None = None
@@ -115,6 +120,7 @@ class SearchEngine:
             labels,
             scorer=fuzz.WRatio,
             score_cutoff=config.FUZZY_THRESHOLD,
+            limit=None,
         )
         results: list[dict] = []
         for label, score, index in matches:
@@ -152,12 +158,19 @@ class SearchEngine:
             "skip_download": True,
             "extract_flat": True,
             "ignoreerrors": True,
+            "source_address": "0.0.0.0",
+            "socket_timeout": config.YTDLP_SOCKET_TIMEOUT_SEC,
         }
         results: list[dict] = []
+        self._youtube_search_failed = False
         try:
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(search_url, download=False)
-            entries = info.get("entries", []) if info else []
+            if info is None:
+                self._youtube_search_failed = True
+                logger.error("Ricerca YouTube senza risposta per '%s'", query)
+                return results
+            entries = info.get("entries", [])
             for entry in entries:
                 if entry is None:
                     continue
@@ -175,6 +188,7 @@ class SearchEngine:
                     }
                 )
         except Exception as exc:
+            self._youtube_search_failed = True
             logger.error("Ricerca YouTube fallita per '%s': %s", query, exc)
         logger.debug("Ricerca YouTube '%s': %d risultati", query, len(results))
         return results

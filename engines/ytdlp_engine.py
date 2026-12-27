@@ -64,7 +64,12 @@ def playback_urls_from_info(info: dict) -> tuple[str, str | None]:
 def _base_ydl_opts() -> dict:
     """Opzioni yt-dlp comuni, incluso ffmpeg bundled nell'installer Windows."""
     # YouTube risponde spesso 403 sugli URL dei flussi se la richiesta esce in IPv6.
-    opts: dict = {"quiet": True, "no_warnings": True, "source_address": "0.0.0.0"}
+    opts: dict = {
+        "quiet": True,
+        "no_warnings": True,
+        "source_address": "0.0.0.0",
+        "socket_timeout": config.YTDLP_SOCKET_TIMEOUT_SEC,
+    }
     ffmpeg = Path(config.FFMPEG_BIN)
     if ffmpeg.is_file():
         opts["ffmpeg_location"] = str(ffmpeg.parent)

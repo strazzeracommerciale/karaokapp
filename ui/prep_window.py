@@ -9,14 +9,27 @@ from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QSettings, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QCursor
-from PyQt6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout,
-                             QInputDialog, QLabel, QMenu, QMessageBox,
-                             QPushButton, QTabWidget, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 import config
-from engines.metadata_refresh_engine import (MetadataRefreshEngine,
-                                             MetadataRefreshOptions,
-                                             deserialize_outcomes)
+from engines.metadata_refresh_engine import (
+    MetadataRefreshEngine,
+    MetadataRefreshOptions,
+    deserialize_outcomes,
+)
 from services.library_transfer_service import LibraryTransferService
 from ui.library_widget import LibraryWidget
 from ui.metadata_refresh_review_dialog import MetadataRefreshReviewDialog
@@ -29,6 +42,7 @@ from utils.text import clean_title, format_track_display
 if TYPE_CHECKING:
     from services.dj_player_service import DjPlayerService
     from services.download_service import DownloadService
+    from services.filler_service import FillerService
     from services.library_service import LibraryService
     from services.playlist_service import PlaylistService
     from services.search_service import SearchService
@@ -59,6 +73,7 @@ class PrepWindow(QWidget):
         self._download = download_service
         self._transfer = transfer_service
         self._player = player_service
+        self._filler: FillerService | None = None
         self._bind_vlc_output: Callable | None = None
         self._current_playing_track: dict | None = None
         self._settings = QSettings(config.APP_NAME, config.APP_NAME)
@@ -124,6 +139,10 @@ class PrepWindow(QWidget):
         """Collega il player isolato e i controlli nella finestra di ascolto."""
         self._player = player_service
         self._connect_player_signals()
+
+    def set_filler_service(self, filler_service: "FillerService | None") -> None:
+        """Collega il sottofondo: l'ascolto in preparazione lo mette in pausa."""
+        self._filler = filler_service
 
     def _connect_player_signals(self) -> None:
         if self._player is None:
@@ -195,6 +214,8 @@ class PrepWindow(QWidget):
                 "Riproduzione non disponibile in questa modalità.",
             )
             return
+        if self._filler is not None:
+            self._filler.interrupt()
         self._playback_window.show_for_track(track)
         app = QApplication.instance()
         if app is not None:
@@ -251,10 +272,12 @@ class PrepWindow(QWidget):
         """Chiude la finestra di ascolto a fine brano."""
         self._current_playing_track = None
         self._playback_window.close_playback()
+        self._resume_filler()
 
     def _on_track_failed(self, track: dict, reason: str) -> None:
         self._current_playing_track = None
         self._playback_window.close_playback()
+        self._resume_filler()
         QMessageBox.warning(
             self,
             "Riproduzione non riuscita",
@@ -262,14 +285,28 @@ class PrepWindow(QWidget):
         )
 
     def _on_play_pause(self) -> None:
-        if self._player is not None:
-            self._player.pause_resume()
+        if self._player is None:
+            return
+        was_playing = bool(self._player.get_state().get("is_playing"))
+        self._player.pause_resume()
+        if self._filler is None:
+            return
+        if was_playing:
+            self._filler.start()
+        else:
+            self._filler.interrupt()
 
     def _on_stop(self) -> None:
         if self._player is not None:
             self._player.stop()
         self._current_playing_track = None
         self._playback_window.close_playback()
+        self._resume_filler()
+
+    def _resume_filler(self) -> None:
+        """Riprende il sottofondo quando l'ascolto in preparazione si ferma."""
+        if self._filler is not None:
+            self._filler.start()
 
     def _on_seek(self, seconds: float) -> None:
         if self._player is not None:
@@ -307,8 +344,8 @@ class PrepWindow(QWidget):
         if self._search is not None and track.get("source") == "youtube":
             self._search.trigger_download_for_track(track)
 
-    def _on_download_progress(self, youtube_id: str, _percent: int) -> None:
-        self._search_panel.search_widget().mark_downloading(youtube_id)
+    def _on_download_progress(self, youtube_id: str, percent: int) -> None:
+        self._search_panel.search_widget().mark_downloading(youtube_id, percent)
 
     def _on_download_complete(self, _youtube_id: str, _track_dict: dict) -> None:
         self._refresh_library()

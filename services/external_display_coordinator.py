@@ -1,6 +1,7 @@
 """Coordinamento output HDMI esterno e aggiornamenti annuncio karaoke."""
 
 import logging
+import sys
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -70,6 +71,7 @@ class ExternalDisplayCoordinator(QObject):
         else:
             self._hdmi.show_idle()
         self._hdmi.update_next(queue)
+        self._cover_external_chrome()
 
     def on_next_ready(self, item: dict) -> None:
         """Annuncia esplicitamente il prossimo cantante sullo schermo esterno."""
@@ -78,6 +80,7 @@ class ExternalDisplayCoordinator(QObject):
             item.get("title", ""),
             item.get("artist"),
         )
+        self._cover_external_chrome()
 
     def set_external(self, active: bool) -> None:
         """Accende o spegne l'output a schermo intero sul monitor esterno."""
@@ -109,6 +112,7 @@ class ExternalDisplayCoordinator(QObject):
             self._hdmi.show_video()
         else:
             self.on_queue_updated(self._queue.get_queue())
+        self._cover_external_chrome()
 
     def refresh_external_availability(self) -> None:
         """Aggiorna disponibilità del pulsante e disattiva l'esterno se scompare."""
@@ -125,3 +129,13 @@ class ExternalDisplayCoordinator(QObject):
     def _on_track_started(self, _track: dict) -> None:
         """Mostra il video sul monitor esterno all'avvio riproduzione."""
         self._hdmi.show_video()
+        self._cover_external_chrome()
+
+    def _cover_external_chrome(self) -> None:
+        """Sul Mac tiene HDMI e annuncio sopra menu bar e icone di sistema."""
+        if sys.platform != "darwin" or not self._hdmi.isVisible():
+            return
+        self._display.raise_over_system_chrome(self._hdmi)
+        overlay = self._hdmi.overlay_widget()
+        if overlay.isVisible():
+            self._display.raise_over_system_chrome(overlay)

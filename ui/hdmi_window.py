@@ -6,9 +6,12 @@ finestra. Per mostrare l'annuncio del prossimo cantante (testo) sopra/al posto d
 si usa quindi una finestra top-level separata (`_AnnouncementOverlay`), che si sovrappone
 in modo affidabile alla superficie video e si nasconde quando la riproduzione parte.
 Colori e corpi dell'annuncio arrivano dal foglio di stile della skin attiva.
+Su macOS mpv non si incorpora: la finestra HDMI resta sotto, altrimenti il
+televisore vede solo il fondo nero.
 """
 
 import logging
+import sys
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QGuiApplication
@@ -27,6 +30,8 @@ class _VideoOutputWidget(QWidget):
         super().__init__()
         self.setObjectName("hdmiVideo")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors, True)
 
 
 class _AnnouncementOverlay(QWidget):
@@ -102,6 +107,10 @@ class HdmiWindow(QWidget):
         """Restituisce il widget per l'embed del video HDMI."""
         return self._video_output
 
+    def overlay_widget(self) -> QWidget:
+        """Restituisce la finestra di annuncio sopra il televisore."""
+        return self._overlay
+
     def set_external_active(self, active: bool) -> None:
         """Abilita/disabilita l'output esterno; se spento nasconde subito l'overlay."""
         self._external_active = active
@@ -120,8 +129,12 @@ class HdmiWindow(QWidget):
         self._video_mode = True
         self._overlay.hide()
         if self._external_active and self.isVisible():
-            self.raise_()
-            self._video_output.raise_()
+            if sys.platform == "darwin":
+                # mpv è una finestra propria: raise_() la coprirebbe di nero.
+                self.lower()
+            else:
+                self.raise_()
+                self._video_output.raise_()
 
     def announce(self, singer_name: str, title: str, artist: str | None = None) -> None:
         """Forza la modalità annuncio e mostra cantante + brano sullo schermo esterno.
@@ -154,9 +167,13 @@ class HdmiWindow(QWidget):
         self._overlay.show()
         self._overlay.raise_()
 
-    def update_current(self, singer_name: str, title: str, artist: str | None = None) -> None:
+    def update_current(
+        self, singer_name: str, title: str, artist: str | None = None
+    ) -> None:
         """Annuncia cantante e brano sullo schermo esterno (senza avviare il video)."""
-        self._overlay.set_current(singer_name, format_track_display(clean_title(title), artist))
+        self._overlay.set_current(
+            singer_name, format_track_display(clean_title(title), artist)
+        )
         self._show_overlay()
 
     def update_next(self, queue: list[dict]) -> None:
@@ -168,7 +185,9 @@ class HdmiWindow(QWidget):
                 clean_title(next_item.get("title", "")),
                 next_item.get("artist"),
             )
-            self._overlay.set_next(f"Prossimo: {next_item.get('singer_name', '')} — {song}")
+            self._overlay.set_next(
+                f"Prossimo: {next_item.get('singer_name', '')} — {song}"
+            )
         else:
             self._overlay.set_next("")
 

@@ -26,9 +26,7 @@ def _restore_classic(skin_service: SkinService, theme_service: ThemeService) -> 
     theme_service.set_theme("dark")
 
 
-def _make_window(
-    skin_service: SkinService, theme_service: ThemeService
-) -> MainWindow:
+def _make_window(skin_service: SkinService, theme_service: ThemeService) -> MainWindow:
     """Costruisce MainWindow dry-run con skin e tema iniettati."""
     db_core.migrate()
     conn = db_core.get_conn()
@@ -132,12 +130,31 @@ def test_file_menu_switches_classic_and_plancia() -> None:
         _restore_classic(skin_service, theme_service)
 
 
+def test_plancia_fonts_cover_macos_and_windows() -> None:
+    """La Plancia usa i font di sistema Apple e tiene Segoe UI come riserva Windows."""
+    root = Path(__file__).resolve().parents[2] / "assets"
+    for name in ("style_plancia_a.qss", "style_plancia_b.qss"):
+        text = (root / name).read_text(encoding="utf-8")
+        assert ".AppleSystemUIFont" in text, name
+        assert "Helvetica Neue" in text, name
+        assert "Segoe UI" in text, name
+        assert "sans-serif" not in text, name
+    loaded = load_stylesheet("dark", "plancia")
+    if sys.platform == "darwin":
+        assert ".AppleSystemUIFont" in loaded
+        assert "Segoe UI" not in loaded
+    elif sys.platform == "win32":
+        assert "Segoe UI" in loaded
+        assert ".AppleSystemUIFont" not in loaded
+
+
 def _run_all() -> None:
     """Esegue tutti i test e segnala errori."""
     tests = [
         test_skin_registry_and_persistence,
         test_startup_restores_last_skin,
         test_file_menu_switches_classic_and_plancia,
+        test_plancia_fonts_cover_macos_and_windows,
     ]
     failed = 0
     for test in tests:

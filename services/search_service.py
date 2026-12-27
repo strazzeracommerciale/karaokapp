@@ -17,6 +17,7 @@ class _SearchWorker(QThread):
     """Worker thread per la sola ricerca YouTube."""
 
     finished_with_results = pyqtSignal(int, list)
+    youtube_unavailable = pyqtSignal(int)
 
     def __init__(
         self,
@@ -39,8 +40,14 @@ class _SearchWorker(QThread):
         except Exception as exc:
             logger.error("Ricerca fallita per '%s': %s", self._query, exc)
             results = []
+            if not self.isInterruptionRequested():
+                self.youtube_unavailable.emit(self._search_id)
+                self.finished_with_results.emit(self._search_id, results)
+            return
         if self.isInterruptionRequested():
             return
+        if self._engine.youtube_search_failed():
+            self.youtube_unavailable.emit(self._search_id)
         self.finished_with_results.emit(self._search_id, results)
 
 
@@ -48,6 +55,7 @@ class SearchService(QObject):
     """Service di ricerca con emissione asincrona dei risultati."""
 
     results_ready = pyqtSignal(list)
+    youtube_unavailable = pyqtSignal()
 
     def __init__(
         self,
@@ -85,6 +93,7 @@ class SearchService(QObject):
         self.results_ready.emit(local_results)
         worker = _SearchWorker(self._engine, query, search_id, yt_limit)
         worker.finished_with_results.connect(self._on_youtube_results)
+        worker.youtube_unavailable.connect(self._on_youtube_unavailable)
         worker.finished.connect(lambda current=worker: self._drop_worker(current))
         self._workers.append(worker)
         worker.start()
@@ -100,13 +109,23 @@ class SearchService(QObject):
     def trigger_download_for_track(self, track: dict) -> None:
         """Avvia download silenzioso per un risultato YouTube del tipo configurato."""
         youtube_id = track.get("youtube_id")
-        if youtube_id and track.get("source") == "youtube" and not track.get("local_path"):
+        if (
+            youtube_id
+            and track.get("source") == "youtube"
+            and not track.get("local_path")
+        ):
             self._download.enqueue(
                 youtube_id,
                 track.get("title", ""),
                 trigger="auto",
                 track_type=self._track_type,
             )
+
+    def _on_youtube_unavailable(self, search_id: int) -> None:
+        """Segnala che YouTube non ha risposto; i risultati locali restano validi."""
+        if search_id != self._search_id:
+            return
+        self.youtube_unavailable.emit()
 
     def _on_youtube_results(self, search_id: int, youtube_results: list) -> None:
         """Unisce i risultati YouTube a quelli locali se la richiesta è ancora attuale."""

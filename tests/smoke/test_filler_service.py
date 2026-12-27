@@ -121,6 +121,28 @@ def test_file_mode_start_interrupt_resume() -> None:
     assert len(engine.loaded) == 1
 
 
+def test_start_during_interrupt_fade_resumes() -> None:
+    """Se il karaoke si ferma durante il fade, il sottofondo deve ripartire."""
+    engine = _MockEngine()
+    service = FillerService(engine)
+    with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as handle:
+        path = handle.name
+        handle.write(b"a")
+    service.set_file_source(path)
+    service.set_enabled(True)
+    service.start()
+    _drain_fades(service)
+    service.interrupt()
+    service._fade_step()
+    assert service._state == "playing"
+    assert service._fade_on_complete == service._do_pause
+    service.start()
+    _drain_fades(service)
+    assert service._state == "playing"
+    assert engine.playing is True
+    assert engine.volume == service._volume
+
+
 def test_dj_track_single_source() -> None:
     """Brano DJ singolo usa loop VLC come un file."""
     engine = _MockEngine()
@@ -200,6 +222,7 @@ def test_playlist_skips_missing_path() -> None:
 if __name__ == "__main__":
     test_set_track_alias_uses_file_mode()
     test_file_mode_start_interrupt_resume()
+    test_start_during_interrupt_fade_resumes()
     test_dj_track_single_source()
     test_playlist_sequential_advance_on_end()
     test_playlist_wraps_silently()

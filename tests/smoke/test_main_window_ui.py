@@ -88,13 +88,15 @@ def test_top_bar_and_splitter_layout() -> None:
     assert main_y < 150, f"top bar troppo alta: main_splitter y={main_y}"
     assert filler_h <= 80, f"FillerSourceWidget troppo alto: {filler_h}px"
     assert window._filler_source._volume_slider.isVisible()
-    assert window._filler_source._volume_slider.width() >= 40, (
-        "slider volume sottofondo troppo stretto o nascosto"
-    )
+    assert (
+        window._filler_source._volume_slider.width() >= 40
+    ), "slider volume sottofondo troppo stretto o nascosto"
     assert sizes[0] >= 200, f"anteprima troppo stretta: {sizes[0]}px"
     assert window._video_output.isVisible()
     assert catalog_w >= 400, f"pannello catalogo troppo stretto: {catalog_w}px"
-    assert sizes[1] > sizes[0], f"catalogo deve essere più largo dell'anteprima: {sizes}"
+    assert (
+        sizes[1] > sizes[0]
+    ), f"catalogo deve essere più largo dell'anteprima: {sizes}"
     assert window._player_widget._set_start_btn.text() == "Inizia da qui"
     assert window._player_widget._set_start_btn.isVisible()
     window.close()
@@ -109,9 +111,9 @@ def test_search_has_vertical_space() -> None:
     list_h = window._search_widget._results_list.height()
     catalog_panel_h = window._main_splitter.widget(1).height()
     assert list_h >= 200, f"lista ricerca troppo bassa: {list_h}px"
-    assert list_h >= int(catalog_panel_h * 0.55), (
-        f"lista ({list_h}px) usa meno del 55% del pannello catalogo ({catalog_panel_h}px)"
-    )
+    assert list_h >= int(
+        catalog_panel_h * 0.55
+    ), f"lista ({list_h}px) usa meno del 55% del pannello catalogo ({catalog_panel_h}px)"
     window.close()
 
 
@@ -170,7 +172,9 @@ def test_preview_shortcuts_without_f11() -> None:
     _app.processEvents()
     assert window._preview_maximized
 
-    esc = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier)
+    esc = QKeyEvent(
+        QEvent.Type.KeyPress, Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier
+    )
     QApplication.sendEvent(window, esc)
     _app.processEvents()
     assert not window._preview_maximized
@@ -257,10 +261,24 @@ def test_menu_bar_file_view_help() -> None:
     skin_labels = [action.text() for action in skin_menu.actions()]
     assert "Classica" in skin_labels
     assert "Plancia serata" in skin_labels
-    help_labels = [action.text() for action in window.menuBar().actions()[2].menu().actions()]
+    help_labels = [
+        action.text() for action in window.menuBar().actions()[2].menu().actions()
+    ]
     assert "Informazioni" in help_labels
-    assert window._theme_light_action.isChecked() or window._theme_dark_action.isChecked()
+    assert (
+        window._theme_light_action.isChecked() or window._theme_dark_action.isChecked()
+    )
     window.close()
+
+
+def test_close_returns_from_event_loop() -> None:
+    """Chiudere MainWindow deve uscire dal loop Qt, così il cleanup può spegnere mpv."""
+    window = _make_window()
+    window.show()
+    _app.processEvents()
+    QTimer.singleShot(150, window.close)
+    rc = _app.exec()
+    assert rc == 0
 
 
 def _run_all() -> None:
@@ -277,6 +295,7 @@ def _run_all() -> None:
         test_vlc_resize_callback_invoked,
         test_theme_switch_light_and_dark,
         test_menu_bar_file_view_help,
+        test_close_returns_from_event_loop,
     ]
     failed = 0
     for test in tests:

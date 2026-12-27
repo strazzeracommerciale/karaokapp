@@ -1,10 +1,11 @@
-"""Verifica e installazione aggiornamenti da GitHub Releases (Windows standalone)."""
+"""Verifica e installazione aggiornamenti da GitHub Releases."""
 
 from __future__ import annotations
 
 import json
 import logging
 import os
+import platform
 import subprocess
 import sys
 import time
@@ -36,8 +37,26 @@ class ReleaseInfo:
 
 
 def update_client_enabled() -> bool:
-    """Aggiornamenti online solo su installazione Windows PyInstaller."""
-    return sys.platform == "win32" and getattr(sys, "frozen", False)
+    """Aggiornamenti online su installazione frozen Windows o macOS."""
+    return sys.platform in {"win32", "darwin"} and getattr(sys, "frozen", False)
+
+
+def macos_update_arch() -> str:
+    """Architettura del pacchetto Mac: arm64 oppure x86_64."""
+    machine = platform.machine().lower()
+    if machine in {"arm64", "aarch64"}:
+        return "arm64"
+    return "x86_64"
+
+
+def macos_dmg_suffix() -> str:
+    """Suffisso del dmg Mac per l'architettura corrente."""
+    return f"-macOS-{macos_update_arch()}.dmg"
+
+
+def current_macos_app_bundle() -> Path:
+    """Percorso di KaraokeManager.app quando l'eseguibile è frozen."""
+    return Path(sys.executable).resolve().parents[2]
 
 
 def github_request_headers(*, accept: str = "application/vnd.github+json") -> dict[str, str]:
@@ -91,7 +110,17 @@ class _UpdateCheckWorker(QThread):
                 self.completed.emit(None)
                 return
             info = self._release_to_info(release)
+            version = normalize_version_label(str(release.get("tag_name") or ""))
             if info is None:
+                if (
+                    sys.platform == "darwin"
+                    and version
+                    and is_newer_version(version, self._current_version)
+                ):
+                    self.failed.emit(
+                        "La release non include il pacchetto Mac per questo processore"
+                    )
+                    return
                 self.completed.emit(None)
                 return
             if not is_newer_version(info.version, self._current_version):
@@ -118,9 +147,7 @@ class _UpdateCheckWorker(QThread):
         except urllib.error.HTTPError as exc:
             if exc.code != 404:
                 raise
-        releases = self._api_request(
-            f"https://api.github.com/repos/{self._repo}/releases"
-        )
+        releases = self._api_request(f"https://api.github.com/repos/{self._repo}/releases")
         if not isinstance(releases, list):
             return None
         for release in releases:
@@ -139,10 +166,16 @@ class _UpdateCheckWorker(QThread):
         delta_name = f"{config.UPDATE_DELTA_PREFIX}{self._current_version}.zip"
         chosen: dict | None = None
         fallback: dict | None = None
+        mac_suffix = macos_dmg_suffix()
         for asset in assets:
             if not isinstance(asset, dict):
                 continue
-            name = asset.get("name")
+            name = str(asset.get("name") or "")
+            if sys.platform == "darwin":
+                if name.endswith(mac_suffix) and name.startswith("KaraokeManager-"):
+                    fallback = asset
+                    kind = "dmg"
+                continue
             if name == delta_name and (config.INSTALL_DIR / "apply_update.ps1").is_file():
                 chosen = asset
                 kind = "delta"
@@ -151,15 +184,17 @@ class _UpdateCheckWorker(QThread):
                 fallback = asset
         if chosen is None:
             chosen = fallback
-            kind = "installer"
+            if sys.platform != "darwin":
+                kind = "installer"
         if isinstance(chosen, dict):
             download_url = str(chosen.get("browser_download_url") or "")
             download_size = int(chosen.get("size") or 0)
             asset_id = int(chosen.get("id") or 0)
         if not download_url and asset_id <= 0:
-            logger.warning(
-                "Release %s senza asset %r", tag, self._asset_name
-            )
+            missing = self._asset_name
+            if sys.platform == "darwin":
+                missing = f"KaraokeManager-*{macos_dmg_suffix()}"
+            logger.warning("Release %s senza asset %r", tag, missing)
             return None
         notes = str(release.get("body") or release.get("name") or "").strip()
         return ReleaseInfo(
@@ -283,9 +318,12 @@ class UpdateService(QObject):
             return
         self._busy = True
         self._touch_last_check()
+        asset_name = config.UPDATE_INSTALLER_ASSET
+        if sys.platform == "darwin":
+            asset_name = f"KaraokeManager-*{macos_dmg_suffix()}"
         self._check_worker = _UpdateCheckWorker(
             config.UPDATE_GITHUB_REPO,
-            config.UPDATE_INSTALLER_ASSET,
+            asset_name,
             config.APP_VERSION,
         )
         self._check_worker.completed.connect(self._on_check_completed)
@@ -299,11 +337,12 @@ class UpdateService(QObject):
             return
         self._busy = True
         self._download_kind = release.kind
-        asset_name = (
-            f"{config.UPDATE_DELTA_PREFIX}{config.APP_VERSION}.zip"
-            if release.kind == "delta"
-            else config.UPDATE_INSTALLER_ASSET
-        )
+        if release.kind == "delta":
+            asset_name = f"{config.UPDATE_DELTA_PREFIX}{config.APP_VERSION}.zip"
+        elif release.kind == "dmg":
+            asset_name = f"KaraokeManager-{release.version}-macOS-{macos_update_arch()}.dmg"
+        else:
+            asset_name = config.UPDATE_INSTALLER_ASSET
         destination = config.TEMP_DIR / asset_name
         if destination.is_file():
             try:
@@ -366,10 +405,33 @@ class UpdateService(QObject):
         )
         logger.info("Delta aggiornamento avviato da %s", zip_path)
 
+    def launch_mac_dmg(self, dmg_path: str | Path) -> None:
+        """Applica il dmg Mac solo dopo la chiusura del programma."""
+        script = config.INSTALL_DIR / "apply_update_mac.sh"
+        if not script.is_file():
+            raise FileNotFoundError(f"Script di aggiornamento assente: {script}")
+        app_bundle = current_macos_app_bundle()
+        subprocess.Popen(
+            [
+                "/bin/bash",
+                str(script),
+                str(Path(dmg_path)),
+                str(app_bundle),
+                str(os.getpid()),
+            ],
+            cwd=str(app_bundle.parent),
+            close_fds=True,
+            start_new_session=True,
+        )
+        logger.info("Aggiornamento Mac avviato da %s", dmg_path)
+
     def apply_downloaded(self, path: str | Path) -> None:
-        """Applica l'aggiornamento scaricato: delta se possibile, altrimenti installer."""
+        """Applica l'aggiornamento scaricato: delta, dmg Mac o installer Windows."""
         if self._download_kind == "delta":
             self.launch_delta(path)
+            return
+        if self._download_kind == "dmg":
+            self.launch_mac_dmg(path)
             return
         self.launch_installer(path)
 

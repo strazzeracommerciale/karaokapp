@@ -3,16 +3,16 @@
 #
 # Prerequisiti (su Mac):
 #   - macOS Ventura 13+ consigliato
-#   - Python 3.11 o 3.12 (universal2 da python.org per build Intel+Apple Silicon)
-#   - VLC.app in /Applications (https://www.videolan.org/vlc/)
-#   - ffmpeg nel PATH (brew install ffmpeg)
+#   - Python 3.12
+#   - mpv.app con Rubber Band (accanto al progetto o MPV_APP=...)
+#   - ffmpeg arm64 (bin/ffmpeg del progetto, oppure nel PATH)
 #
 # Uso:
 #   cd karaoke_manager
 #   chmod +x build/build_macos.sh
-#   ./build/build_macos.sh                  # universal2 (default)
-#   ./build/build_macos.sh arm64            # solo Apple Silicon
-#   ./build/build_macos.sh x86_64           # solo Intel
+#   ./build/build_macos.sh                  # arm64 (default su Apple Silicon)
+#   ./build/build_macos.sh arm64
+#   ./build/build_macos.sh x86_64
 #   SKIP_DMG=1 ./build/build_macos.sh       # solo .app, senza .dmg
 #
 # Output:
@@ -27,24 +27,36 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-ARCH="${1:-universal2}"
-VLC_APP="${VLC_APP:-/Applications/VLC.app}"
+HOST_ARCH="$(uname -m)"
+ARCH="${1:-$HOST_ARCH}"
 SKIP_DMG="${SKIP_DMG:-0}"
+MPV_APP="${MPV_APP:-$ROOT/mpv.app}"
+if [[ ! -d "$MPV_APP" && -d "/Users/fabriziostrazzera/karokapp-dev/src/karaoke_manager/mpv.app" ]]; then
+    MPV_APP="/Users/fabriziostrazzera/karokapp-dev/src/karaoke_manager/mpv.app"
+fi
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
     echo "Errore: eseguire questo script su macOS." >&2
     exit 1
 fi
 
-echo "==> KaraokeManager macOS build (arch=$ARCH, root=$ROOT)"
+if [[ -x "$ROOT/../../venv/bin/python" ]]; then
+    PYTHON="$ROOT/../../venv/bin/python"
+elif [[ -x "$ROOT/.venv/bin/python" ]]; then
+    PYTHON="$ROOT/.venv/bin/python"
+else
+    PYTHON="${PYTHON:-python3}"
+fi
+
+echo "==> KaraokeManager macOS build (arch=$ARCH, root=$ROOT, python=$PYTHON)"
 
 echo "==> Dipendenze Python..."
-python3 -m pip install --upgrade pip --quiet
-python3 -m pip install -r requirements.txt -r requirements-dev.txt --quiet
+"$PYTHON" -m pip install --upgrade pip --quiet
+"$PYTHON" -m pip install -r requirements.txt -r requirements-dev.txt --quiet
 
 export KM_TARGET_ARCH="$ARCH"
 echo "==> PyInstaller (KM_TARGET_ARCH=$KM_TARGET_ARCH)..."
-python3 -m PyInstaller build/KaraokeManager_mac.spec --noconfirm --clean
+"$PYTHON" -m PyInstaller build/KaraokeManager_mac.spec --noconfirm --clean
 
 APP="$ROOT/dist/KaraokeManager.app"
 MACOS="$APP/Contents/MacOS"
@@ -57,74 +69,42 @@ fi
 echo "==> Copia ffmpeg..."
 BIN="$MACOS/bin"
 mkdir -p "$BIN"
-if ! command -v ffmpeg >/dev/null 2>&1; then
-    echo "Errore: ffmpeg non trovato. Installa con: brew install ffmpeg" >&2
+FFMPEG_SRC=""
+if [[ -x "$ROOT/bin/ffmpeg" ]]; then
+    FFMPEG_SRC="$ROOT/bin/ffmpeg"
+elif command -v ffmpeg >/dev/null 2>&1; then
+    FFMPEG_SRC="$(command -v ffmpeg)"
+fi
+if [[ -z "$FFMPEG_SRC" ]]; then
+    echo "Errore: ffmpeg non trovato. Mettilo in bin/ffmpeg oppure nel PATH." >&2
     exit 1
 fi
-cp "$(command -v ffmpeg)" "$BIN/ffmpeg"
+cp "$FFMPEG_SRC" "$BIN/ffmpeg"
 chmod +x "$BIN/ffmpeg"
-if command -v ffprobe >/dev/null 2>&1; then
+if [[ -x "$ROOT/bin/ffprobe" ]]; then
+    cp "$ROOT/bin/ffprobe" "$BIN/ffprobe"
+    chmod +x "$BIN/ffprobe"
+elif command -v ffprobe >/dev/null 2>&1; then
     cp "$(command -v ffprobe)" "$BIN/ffprobe"
     chmod +x "$BIN/ffprobe"
 fi
 chmod -R u+w "$BIN"
 
-echo "==> Copia librerie VLC..."
-if [[ ! -d "$VLC_APP" ]]; then
-    echo "Errore: VLC non trovato in '$VLC_APP'." >&2
-    echo "Installa VLC da https://www.videolan.org/ oppure: VLC_APP=/path/VLC.app $0" >&2
+echo "==> Copia mpv.app..."
+if [[ ! -x "$MPV_APP/Contents/MacOS/mpv" ]]; then
+    echo "Errore: mpv non trovato in '$MPV_APP'." >&2
+    echo "Copia mpv.app con Rubber Band nella cartella del progetto, oppure: MPV_APP=/path/mpv.app $0" >&2
     exit 1
 fi
+rm -rf "$MACOS/mpv.app"
+cp -R "$MPV_APP" "$MACOS/mpv.app"
+chmod +x "$MACOS/mpv.app/Contents/MacOS/mpv"
 
-VLC_MACOS="$VLC_APP/Contents/MacOS"
-VLC_DEST="$MACOS/vlc"
-rm -rf "$VLC_DEST"
-mkdir -p "$VLC_DEST"
-
-if [[ -d "$VLC_MACOS/lib" ]]; then
-    cp "$VLC_MACOS/lib/"*.dylib "$VLC_DEST/" 2>/dev/null || true
-fi
-
-_copy_vlc_lib() {
-    local name="$1"
-    if [[ -f "$VLC_DEST/$name" ]]; then
-        return
-    fi
-    if [[ -f "$VLC_MACOS/lib/$name" ]]; then
-        cp "$VLC_MACOS/lib/$name" "$VLC_DEST/"
-    elif [[ -f "$VLC_MACOS/$name" ]]; then
-        cp "$VLC_MACOS/$name" "$VLC_DEST/"
-    else
-        echo "Errore: file VLC mancante: $name" >&2
-        exit 1
-    fi
-}
-
-_copy_vlc_lib "libvlc.dylib"
-_copy_vlc_lib "libvlccore.dylib"
-
-if [[ -d "$VLC_MACOS/plugins" ]]; then
-    cp -R "$VLC_MACOS/plugins" "$VLC_DEST/plugins"
-else
-    echo "Errore: cartella plugins VLC non trovata" >&2
-    exit 1
-fi
-
-echo "==> Correzione percorsi dylib VLC..."
-EXEC="$MACOS/KaraokeManager"
-install_name_tool -add_rpath "@executable_path/vlc" "$EXEC" 2>/dev/null || true
-for lib in "$VLC_DEST"/*.dylib; do
-    [[ -f "$lib" ]] || continue
-    chmod u+w "$lib" 2>/dev/null || true
-    install_name_tool -id "@executable_path/vlc/$(basename "$lib")" "$lib" 2>/dev/null || true
-done
-if [[ -f "$VLC_DEST/libvlc.dylib" ]] && [[ -f "$VLC_DEST/libvlccore.dylib" ]]; then
-    install_name_tool -change @rpath/libvlccore.dylib @executable_path/vlc/libvlccore.dylib \
-        "$VLC_DEST/libvlc.dylib" 2>/dev/null || true
-fi
+echo "==> Copia script aggiornamento Mac..."
+cp "$ROOT/build/apply_update_mac.sh" "$MACOS/apply_update_mac.sh"
+chmod +x "$MACOS/apply_update_mac.sh"
 
 echo "==> Verifica architetture..."
-MACHINE="$(uname -m)"
 _check_arch_match() {
     local file="$1"
     if [[ ! -f "$file" ]] || ! command -v lipo >/dev/null 2>&1; then
@@ -132,19 +112,18 @@ _check_arch_match() {
     fi
     local archs
     archs="$(lipo -archs "$file" 2>/dev/null || echo "?")"
-    echo "    $(basename "$file"): $archs (host=$MACHINE)"
-    if [[ "$MACHINE" == "arm64" && "$archs" != *"arm64"* ]]; then
+    echo "    $(basename "$file"): $archs (host=$HOST_ARCH)"
+    if [[ "$ARCH" == "arm64" && "$archs" != *"arm64"* ]]; then
         echo "Errore: $(basename "$file") non contiene arm64" >&2
         exit 1
     fi
-    if [[ "$MACHINE" == "x86_64" && "$archs" != *"x86_64"* ]]; then
+    if [[ "$ARCH" == "x86_64" && "$archs" != *"x86_64"* ]]; then
         echo "Errore: $(basename "$file") non contiene x86_64" >&2
         exit 1
     fi
 }
 _check_arch_match "$MACOS/KaraokeManager"
-_check_arch_match "$VLC_DEST/libvlc.dylib"
-_check_arch_match "$VLC_DEST/libvlccore.dylib"
+_check_arch_match "$MACOS/mpv.app/Contents/MacOS/mpv"
 _check_arch_match "$BIN/ffmpeg"
 
 echo "==> Firma ad-hoc (evita errore «app danneggiata» su Gatekeeper)..."
@@ -160,7 +139,7 @@ done < <(find "$MACOS" -type f -print0)
 codesign --force --deep --sign - "$APP"
 xattr -cr "$APP"
 
-APP_VERSION="$(python3 -c "import config; print(config.APP_VERSION)")"
+APP_VERSION="$("$PYTHON" -c "import config; print(config.APP_VERSION)")"
 
 if [[ "$SKIP_DMG" == "1" ]]; then
     echo ""

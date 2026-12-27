@@ -17,8 +17,7 @@ from services.artist_registry_service import ArtistRegistryService
 from services.song_catalog import lookup_song_in_title
 from utils.text import build_download_basename
 from utils.track_metadata import resolve_artist_title
-from utils.win_priority import (lower_current_thread_priority,
-                                lower_ffmpeg_children)
+from utils.win_priority import lower_current_thread_priority, lower_ffmpeg_children
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +35,15 @@ def is_retryable_download_error(message: str) -> bool:
         "timeout",
         "unable to download",
         "temporarily",
+        "network",
+        "connection",
+        "getaddrinfo",
+        "name or service",
+        "nodename",
+        "unreachable",
+        "offline",
+        "failed to resolve",
+        "temporary failure",
     )
     return any(marker in lowered for marker in markers)
 
@@ -340,11 +348,15 @@ class DownloadService(QObject):
             "trigger": trigger,
             "track_type": track_type,
         }
+        self._pending = [
+            row for row in self._pending if row["youtube_id"] != youtube_id
+        ]
         self._pending.append({**item, "percent": 0, "status": "pending"})
         if self._worker is None or not self._worker.isRunning():
             self._start_worker()
         if self._worker is not None:
             self._worker.enqueue_item(item)
+        self.download_progress.emit(youtube_id, 0)
         logger.info("Download in coda: %s (type=%s)", youtube_id, track_type)
 
     def get_queue_status(self) -> list[dict]:

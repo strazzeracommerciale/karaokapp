@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 APP_NAME: str = "KaraokeManager"
-APP_VERSION: str = "3.0.2"
+APP_VERSION: str = "3.0.3"
 
 
 def _install_dir() -> Path:
@@ -52,6 +52,9 @@ DJ_MEDIA_DIR: Path = BASE_DIR / "media" / "dj" / "downloads"
 DJ_DOWNLOAD_DIR: Path = DJ_MEDIA_DIR
 
 YT_SEARCH_LIMIT: int = 10
+YTDLP_SOCKET_TIMEOUT_SEC: float = 8.0
+DOWNLOAD_BANNER_HOLD_MS: int = 2500
+DOWNLOAD_PROGRESS_BAR_HEIGHT: int = 6
 YT_SEARCH_PREFIX: str = "karaoke"
 DJ_YT_SEARCH_PREFIX: str = ""
 FUZZY_THRESHOLD: int = 65
@@ -117,6 +120,7 @@ def resolve_update_github_token() -> str:
             pass
     return ""
 
+
 UI_THEME_SETTINGS_KEY: str = "ui/theme"
 UI_THEME_LIGHT: str = "light"
 UI_THEME_DARK: str = "dark"
@@ -174,10 +178,17 @@ if _sys.platform == "win32":
         if _ffmpeg_in_path:
             FFMPEG_BIN: str = _ffmpeg_in_path
         else:
-            FFMPEG_BIN: str = (
-                str(Path.home() / "AppData" / "Local" / "Microsoft" / "WinGet"
-                / "Packages" / "Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe"
-                / "ffmpeg-8.1.1-full_build" / "bin" / "ffmpeg.exe")
+            FFMPEG_BIN: str = str(
+                Path.home()
+                / "AppData"
+                / "Local"
+                / "Microsoft"
+                / "WinGet"
+                / "Packages"
+                / "Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe"
+                / "ffmpeg-8.1.1-full_build"
+                / "bin"
+                / "ffmpeg.exe"
             )
 elif _sys.platform == "darwin":
     _bundled_ffmpeg = INSTALL_DIR / "bin" / "ffmpeg"

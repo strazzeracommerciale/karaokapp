@@ -15,7 +15,7 @@ class VideoOutputWidget(QWidget):
     def __init__(self, *, min_height: int = 200) -> None:
         """Inizializza l'area video."""
         super().__init__()
-        if sys.platform == "win32":
+        if sys.platform in {"win32", "darwin"}:
             self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
             self.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors, True)
         self.setMinimumHeight(min_height)
@@ -39,7 +39,11 @@ class VideoOutputWidget(QWidget):
     def resizeEvent(self, event) -> None:
         """Pianifica il riaggancio VLC (debounced) per evitare tempeste di set_hwnd."""
         super().resizeEvent(event)
-        if self._vlc_resize_callback is not None and self.width() > 0 and self.height() > 0:
+        if (
+            self._vlc_resize_callback is not None
+            and self.width() > 0
+            and self.height() > 0
+        ):
             self._vlc_resize_timer.start()
 
     def _emit_vlc_resize(self) -> None:

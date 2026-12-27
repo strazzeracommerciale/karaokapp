@@ -5,9 +5,17 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QSettings, Qt, pyqtSignal
-from PyQt6.QtWidgets import (QHBoxLayout, QInputDialog, QLabel, QMessageBox,
-                             QPushButton, QSplitter, QTabWidget, QVBoxLayout,
-                             QWidget)
+from PyQt6.QtWidgets import (
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 import config
 from ui.dj_library_widget import DjLibraryWidget
@@ -346,9 +354,9 @@ class DjConsoleWindow(QWidget):
             self._refresh_library()
             self._refresh_playlists()
 
-    def _on_download_progress(self, youtube_id: str, _percent: int) -> None:
+    def _on_download_progress(self, youtube_id: str, percent: int) -> None:
         """Aggiorna badge download nei risultati ricerca DJ."""
-        self._search_widget.mark_downloading(youtube_id)
+        self._search_widget.mark_downloading(youtube_id, percent)
 
     def _on_download_complete(self, youtube_id: str, track_dict: dict) -> None:
         """Aggiorna libreria DJ al termine di un download."""

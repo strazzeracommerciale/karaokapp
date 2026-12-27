@@ -1,7 +1,7 @@
 /* KaraokeManager — skin Plancia serata, tema chiaro blu */
 
 * {
-    font-family: "Segoe UI", sans-serif;
+    font-family: ".AppleSystemUIFont", "Helvetica Neue", "Segoe UI", Arial;
     color: #152238;
 }
 
@@ -362,6 +362,26 @@ QLabel#queueCardSinger {
     color: #152238;
     font-size: 15px;
     font-weight: 700;
+}
+
+QWidget#downloadBanner {
+    background: transparent;
+}
+
+QLabel#downloadBannerLabel {
+    color: #4a6278;
+    font-size: 11px;
+}
+
+QProgressBar#downloadProgress {
+    background-color: #dceaf5;
+    border: none;
+    border-radius: 3px;
+}
+
+QProgressBar#downloadProgress::chunk {
+    background-color: #4a9fd4;
+    border-radius: 3px;
 }
 
 QLabel#queueCardSong {

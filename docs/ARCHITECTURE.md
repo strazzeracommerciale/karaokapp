@@ -22,7 +22,7 @@ UI → Service → Engine → Data. Nessun layer inferiore importa da quelli sup
                                │ astrazione su engine e DB
 ┌──────────────────────────────▼──────────────────────────────────────┐
 │                            ENGINE                                   │
-│  mpv_engine (Windows)  vlc_engine (macOS)  ytdlp_engine              │
+│  mpv_engine (Windows/macOS)  vlc_engine  ytdlp_engine                │
 │  search_engine  display_manager                                     │
 └──────────────────────────────┬──────────────────────────────────────┘
                                │ SQL / file system
@@ -35,7 +35,7 @@ UI → Service → Engine → Data. Nessun layer inferiore importa da quelli sup
 Il punto di ingresso `main.py` costruisce il grafo delle dipendenze, collega i
 segnali Qt e avvia il loop eventi. Non contiene logica di dominio.
 
-Su Windows la riproduzione usa mpv. Su macOS resta VLC.
+Su Windows e macOS la riproduzione usa mpv.
 
 ---
 
@@ -80,8 +80,8 @@ Su Windows la riproduzione usa mpv. Su macOS resta VLC.
 
 | Modulo | Ruolo |
 |--------|-------|
-| `mpv_engine.py` | Motore Windows: embed `--wid`, cache eventi, tono Rubber Band |
-| `vlc_engine.py` | Wrapper python-vlc, usato su macOS |
+| `mpv_engine.py` | Motore Windows e macOS: embed `--wid`, cache eventi, tono Rubber Band |
+| `vlc_engine.py` | Wrapper python-vlc, usato solo se manca mpv |
 | `ytdlp_engine.py` | Stream, download e metadati YouTube in un solo `extract_info` quando si scarica |
 | `search_engine.py` | Ricerca fuzzy locale + query YouTube per `track_type` |
 | `display_manager.py` | Enumerazione schermi disponibili |
@@ -104,17 +104,17 @@ Il player usa due istanze dello stesso motore:
 - **Primario**: audio + video nel widget principale (`MainWindow`)
 - **Secondario**: solo video su `HdmiWindow`
 
-Su Windows `MpvEngine.clone()` crea un secondo processo mpv con `--no-audio`,
-agganciato all'orologio del primario. Su macOS il clone VLC parte con `--no-audio`.
+Su Windows e macOS `MpvEngine.clone()` crea un secondo processo mpv con `--no-audio`,
+agganciato all'orologio del primario.
 Il secondario non usa `set_mute()`: il silenzio è garantito all'avvio del lettore.
 
 Alla riaccensione HDMI il secondario riparte dalla posizione del brano in corso.
-Su Windows il processo mpv del secondo schermo non viene chiuso quando il monitor
+Il processo mpv del secondo schermo non viene chiuso quando il monitor
 si spegne: resta in pausa e, al ritorno, fa un solo salto.
 
 ### Tono dal vivo
 
-Solo karaoke, solo Windows. `PlayerService.set_semitones()` arriva a mpv.
+Solo karaoke, su Windows e macOS. `PlayerService.set_semitones()` arriva a mpv.
 A tono zero Rubber Band è spento. Il primo scostamento inserisce il filtro;
 i clic successivi aggiornano il pitch. L'intervallo è −5…+5 semitoni, senza
 cambiare la velocità. I clic rapidi sono raggruppati (`PITCH_DEBOUNCE_MS`).
@@ -164,7 +164,7 @@ Ordine di avvio:
 
 1. Migrazione DB + servizi core (senza player)
 2. `SkinService` + `ThemeService`, poi `MainWindow` + `HdmiWindow` + coordinatori
-3. Engine mpv o VLC + yt-dlp + `SearchService` karaoke e DJ (download condiviso)
+3. Engine mpv + yt-dlp + `SearchService` karaoke e DJ (download condiviso)
 4. `DjConsoleWindow` con tutte le dipendenze
 5. Wiring segnali, `set_player`, `show()`, inizializzazione HDMI
 

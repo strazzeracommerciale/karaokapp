@@ -161,17 +161,25 @@ class FillerService(QObject):
 
     def start(self) -> None:
         """Avvia il sottofondo, o lo riprende dalla posizione di pausa, con fade-in."""
-        if not self._enabled or not self.has_track() or self._state == "playing":
+        if not self._enabled or not self.has_track():
+            return
+        fading_to_pause = self._state == "playing" and self._fade_on_complete == self._do_pause
+        if self._state == "playing" and not fading_to_pause:
             return
         self._fade_timer.stop()
         self._fade_on_complete = None
-        self._cur_volume = 0
         if self._state == "paused":
+            self._cur_volume = 0
             self._engine.set_volume(0)
             self._engine.play()
+        elif fading_to_pause:
+            # Stop o pausa karaoke durante i 2 s di fade: annulla la pausa e risali.
+            pass
         elif self._source_mode in ("file", "dj_track"):
+            self._cur_volume = 0
             self._start_single_source()
         else:
+            self._cur_volume = 0
             self._start_playlist_source()
         self._state = "playing"
         self._begin_fade(self._volume)
@@ -212,7 +220,9 @@ class FillerService(QObject):
         """Carica il brano playlist corrente senza loop."""
         path = self._current_playlist_path()
         if not path:
-            logger.warning("Filler playlist: nessun brano valido all'indice %s", self._playlist_index)
+            logger.warning(
+                "Filler playlist: nessun brano valido all'indice %s", self._playlist_index
+            )
             return
         self._engine.set_mute(False)
         self._engine.load(path, loop=False)

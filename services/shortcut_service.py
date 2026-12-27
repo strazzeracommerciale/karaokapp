@@ -4,7 +4,7 @@ Progettato per essere esteso da una UI di personalizzazione: ogni azione ha un i
 stabile (es. preview_toggle) e una sequenza salvata come testo QKeySequence.
 """
 
-from PyQt6.QtCore import QSettings
+from PyQt6.QtCore import QKeyCombination, QSettings, Qt
 from PyQt6.QtGui import QKeySequence
 
 import config
@@ -91,4 +91,14 @@ class ShortcutService:
         expected = QKeySequence(self.binding_text(action))
         if expected.isEmpty():
             return False
-        return expected == QKeySequence(combination)
+        if expected == QKeySequence(combination):
+            return True
+        # Su macOS le frecce arrivano con KeypadModifier: Qt le descrive come Num+Right.
+        modifiers = combination.keyboardModifiers()
+        if modifiers & Qt.KeyboardModifier.KeypadModifier:
+            stripped = QKeyCombination(
+                modifiers & ~Qt.KeyboardModifier.KeypadModifier,
+                combination.key(),
+            )
+            return expected == QKeySequence(stripped)
+        return False

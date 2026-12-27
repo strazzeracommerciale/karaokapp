@@ -8,19 +8,38 @@ from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QActionGroup, QCursor, QShowEvent
-from PyQt6.QtWidgets import (QApplication, QDialog, QFileDialog, QHBoxLayout,
-                             QInputDialog, QLabel, QLineEdit, QMainWindow,
-                             QMenu, QMessageBox, QPushButton, QSizePolicy,
-                             QSplitter, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+    QSizePolicy,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
+)
 
 import config
 from services.app_mode_service import AppModeService
 from services.karaoke_playback_flow import KaraokePlaybackFlow
 from services.queue_service import QueueService
-from services.shortcut_service import (ACTION_PLAY_PAUSE, ACTION_PREVIEW_EXIT,
-                                       ACTION_PREVIEW_TOGGLE, ACTION_SEEK_BACK,
-                                       ACTION_SEEK_FORWARD, ACTION_VOLUME_DOWN,
-                                       ACTION_VOLUME_UP, ShortcutService)
+from services.shortcut_service import (
+    ACTION_PLAY_PAUSE,
+    ACTION_PREVIEW_EXIT,
+    ACTION_PREVIEW_TOGGLE,
+    ACTION_SEEK_BACK,
+    ACTION_SEEK_FORWARD,
+    ACTION_VOLUME_DOWN,
+    ACTION_VOLUME_UP,
+    ShortcutService,
+)
 
 if TYPE_CHECKING:
     from services.download_service import DownloadService
@@ -87,6 +106,9 @@ class MainWindow(QMainWindow):
         self._update_manual_check = False
         self._update_btn_default_text = "Aggiorna"
         self._pending_filler_youtube_id: str | None = None
+        self._download_banner_timer = QTimer(self)
+        self._download_banner_timer.setSingleShot(True)
+        self._download_banner_timer.timeout.connect(self._hide_download_banner_if_idle)
         self._dry_run = dry_run
         self._shortcuts = ShortcutService()
         self._karaoke_flow: KaraokePlaybackFlow | None = None
@@ -377,7 +399,7 @@ class MainWindow(QMainWindow):
         root.addWidget(self._main_splitter, stretch=1)
 
         self._player_widget = PlayerWidget()
-        if sys.platform == "win32":
+        if sys.platform in {"win32", "darwin"}:
             self._player_widget.enable_pitch_controls()
         root.addWidget(self._player_widget, stretch=0)
 
@@ -608,8 +630,16 @@ class MainWindow(QMainWindow):
             except TypeError:
                 pass
             self._search.results_ready.connect(self._on_results_ready)
+            try:
+                self._search.youtube_unavailable.disconnect(
+                    self._on_youtube_unavailable
+                )
+            except (TypeError, AttributeError):
+                pass
+            if hasattr(self._search, "youtube_unavailable"):
+                self._search.youtube_unavailable.connect(self._on_youtube_unavailable)
         if self._queue is not None:
-            self._queue_widget.set_queue(self._queue.get_queue())
+            self.refresh_queue_display()
         if self._player is not None:
             if self._karaoke_flow is not None:
                 flow = self._karaoke_flow
@@ -715,7 +745,7 @@ class MainWindow(QMainWindow):
                 self._library_browse.refresh_if_visible()
             self._refresh_playlists()
             if self._queue is not None:
-                self._queue_widget.set_queue(self._queue.get_queue())
+                self.refresh_queue_display()
 
     def _on_library_edit_metadata(self, track: dict) -> None:
         """Apre il dialog per correggere artista e titolo in libreria."""
@@ -893,7 +923,7 @@ class MainWindow(QMainWindow):
                 self,
                 "Aggiornamenti",
                 "Gli aggiornamenti online sono disponibili solo "
-                "sull'installazione Windows (KaraokeManager-Setup.exe).",
+                "sull'installazione Windows o macOS.",
             )
             return
         if self._update_service.is_busy:
@@ -1261,8 +1291,12 @@ class MainWindow(QMainWindow):
         """Chiudere la finestra principale termina l'intera applicazione."""
         if self._skin_service is not None:
             self._skin_service.persist()
-        QApplication.instance().quit()
         super().closeEvent(event)
+        app = QApplication.instance()
+        if app is not None:
+            # quit() sincrono da closeEvent, su macOS, chiude il processo
+            # senza aboutToQuit e lascia mpv acceso.
+            QTimer.singleShot(0, app.quit)
 
     def _toggle_preview_shortcut(self) -> None:
         """Scorciatoia anteprima a schermo intero (configurabile, default Alt+X)."""
@@ -1404,14 +1438,84 @@ class MainWindow(QMainWindow):
             f"Impossibile riprodurre «{title}».\n\n{reason}",
         )
 
-    def _on_download_progress(self, youtube_id: str, _percent: int) -> None:
-        """Aggiorna badge download nei risultati."""
-        self._search_widget.mark_downloading(youtube_id)
+    def refresh_queue_display(self, items: list | None = None) -> None:
+        """Aggiorna la coda con percentuale e stato dei download in corso."""
+        if items is None:
+            if self._queue is None:
+                return
+            items = self._queue.get_queue()
+        status_map: dict[str, dict] = {}
+        if self._download is not None and hasattr(self._download, "get_queue_status"):
+            status_map = {
+                str(row.get("youtube_id") or ""): row
+                for row in self._download.get_queue_status()
+            }
+        enriched: list[dict] = []
+        active: dict | None = None
+        failed: dict | None = None
+        for item in items:
+            row = dict(item)
+            pending = status_map.get(str(row.get("youtube_id") or ""))
+            if pending and not row.get("ready"):
+                row["download_percent"] = int(pending.get("percent") or 0)
+                row["download_state"] = str(pending.get("status") or "pending")
+                if active is None and row["download_state"] in {
+                    "pending",
+                    "downloading",
+                }:
+                    active = row
+                if failed is None and row["download_state"] == "error":
+                    failed = row
+            enriched.append(row)
+        self._queue_widget.set_queue(enriched)
+        if active is not None:
+            self._download_banner_timer.stop()
+            title = format_track_display(active.get("title", ""), active.get("artist"))
+            percent = int(active.get("download_percent") or 0)
+            self._queue_widget.set_download_banner(
+                f"Download {percent}% — {title}",
+                percent,
+            )
+        elif failed is not None and not self._download_banner_timer.isActive():
+            self._queue_widget.set_download_banner(
+                "Download non riuscito. I brani locali restano disponibili.",
+                None,
+            )
+
+    def _hide_download_banner_if_idle(self) -> None:
+        """Nasconde il banner se non c'è un download ancora in corso."""
+        if self._download is None or not hasattr(self._download, "get_queue_status"):
+            self._queue_widget.set_download_banner("", visible=False)
+            return
+        busy = any(
+            row.get("status") in {"pending", "downloading"}
+            for row in self._download.get_queue_status()
+        )
+        if not busy:
+            self._queue_widget.set_download_banner("", visible=False)
+
+    def _on_youtube_unavailable(self) -> None:
+        """Avvisa in coda che YouTube non risponde, senza bloccare la libreria locale."""
+        self._queue_widget.set_download_banner(
+            "YouTube non raggiungibile. La libreria locale resta disponibile.",
+            None,
+        )
+        self._download_banner_timer.start(config.DOWNLOAD_BANNER_HOLD_MS)
+
+    def _on_download_progress(self, youtube_id: str, percent: int) -> None:
+        """Aggiorna badge ricerca e avanzamento in coda."""
+        self._search_widget.mark_downloading(youtube_id, percent)
+        self.refresh_queue_display()
 
     def _on_download_complete(self, youtube_id: str, track_dict: dict) -> None:
         """Aggiorna coda e libreria quando un download termina."""
         if self._queue is not None:
-            self._queue_widget.set_queue(self._queue.get_queue())
+            self.refresh_queue_display()
+        title = format_track_display(
+            track_dict.get("title", ""), track_dict.get("artist")
+        )
+        self._queue_widget.set_download_banner(f"Pronto — {title}", 100)
+        self._download_banner_timer.start(config.DOWNLOAD_BANNER_HOLD_MS)
         self._on_library_refresh()
         self._library_widget.clear_filter()
         if youtube_id == self._pending_filler_youtube_id:
@@ -1433,7 +1537,12 @@ class MainWindow(QMainWindow):
         """
         logger.warning("Download fallito per %s: %s", youtube_id, message)
         if self._queue is not None:
-            self._queue_widget.set_queue(self._queue.get_queue())
+            self.refresh_queue_display()
+        self._queue_widget.set_download_banner(
+            "Download non riuscito. I brani locali restano disponibili.",
+            None,
+        )
+        self._download_banner_timer.start(config.DOWNLOAD_BANNER_HOLD_MS)
         if trigger == "auto":
             return
         QMessageBox.warning(

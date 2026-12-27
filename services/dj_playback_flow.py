@@ -82,6 +82,7 @@ class DjPlaybackFlow(QObject):
             self._player.stop()
         self._session_active = False
         self._is_preview = False
+        self.track_info_updated.emit("Nessun brano", "")
         if self._filler is not None:
             self._filler.start()
         logger.info("DJ stop")

@@ -86,7 +86,11 @@ class KaraokePlaybackFlow(QObject):
             self._pending_track = None
             self._player.play_track(track)
             return
-        was_playing = self.is_track_playing()
+        state = self._player.get_state()
+        was_playing = bool(state.get("is_playing"))
+        # A riposo Play/Pause non deve spegnere il sottofondo: non c'è un brano da riprendere.
+        if not was_playing and not state.get("current_track"):
+            return
         self._player.pause_resume()
         if self._filler is not None:
             if was_playing:
@@ -235,6 +239,8 @@ class KaraokePlaybackFlow(QObject):
     @staticmethod
     def _is_local_track(track: dict | None) -> bool:
         """True se il brano è un file locale con id valido."""
-        return bool(track) and track.get("id") is not None and KaraokePlaybackFlow._track_has_local_file(
-            track
+        return (
+            bool(track)
+            and track.get("id") is not None
+            and KaraokePlaybackFlow._track_has_local_file(track)
         )

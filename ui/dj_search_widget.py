@@ -3,9 +3,17 @@
 import logging
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget,
-                             QListWidgetItem, QMenu, QPushButton, QVBoxLayout,
-                             QWidget)
+from PyQt6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 import config
 from ui.search_widget import _has_local_file, _is_youtube_stream_only
@@ -113,15 +121,16 @@ class DjSearchWidget(QWidget):
         """Disabilita il pulsante durante il caricamento di altri risultati."""
         self._load_more_btn.setEnabled(False)
 
-    def mark_downloading(self, youtube_id: str) -> None:
-        """Aggiorna il badge di un risultato in download."""
+    def mark_downloading(self, youtube_id: str, percent: int | None = None) -> None:
+        """Aggiorna il badge di un risultato in download, con percentuale se nota."""
+        badge = "[DL]" if percent is None else f"[DL {int(percent)}%]"
         for index in range(self._results_list.count()):
             item = self._results_list.item(index)
             track = item.data(_TRACK_DATA_ROLE)
             if track and track.get("youtube_id") == youtube_id:
                 artist = track.get("artist", "") or ""
                 item.setText(
-                    f"[DL] {format_track_display(track.get('title', ''), artist)}"
+                    f"{badge} {format_track_display(track.get('title', ''), artist)}"
                 )
 
     def _on_item_double_clicked(self, item: QListWidgetItem) -> None:
