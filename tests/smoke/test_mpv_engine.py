@@ -13,9 +13,11 @@ from engines.mpv_engine import (
     estimated_time,
     loadfile_command,
     macos_analog_output_ids,
+    macos_device_is_analog,
     macos_ax_hide_window,
     macos_ax_place_window,
     macos_ax_window_origin,
+    macos_cg_window_bounds,
     macos_default_output_id,
     macos_mpv_geometry,
     macos_process_output_ids,
@@ -72,6 +74,8 @@ def test_engine_exposes_the_player_api() -> None:
         "set_volume",
         "set_semitones",
         "semitones",
+        "set_speed",
+        "speed",
         "is_playing",
         "shutdown",
     ):
@@ -124,6 +128,13 @@ def test_macos_default_output_id_is_mac_only() -> None:
         assert macos_process_output_ids(1) == []
 
 
+def test_macos_headphone_output_is_analog() -> None:
+    """Le cuffie del Mac restano un'uscita analogica, anche con UID OutputDevice."""
+    assert macos_device_is_analog("BuiltInHeadphoneOutputDevice", "Cuffie")
+    assert macos_device_is_analog("BuiltInSpeakerDevice", "Altoparlanti MacBook Air")
+    assert not macos_device_is_analog("HDMI", "SONY TV")
+
+
 def test_macos_analog_and_process_output_are_mac_only() -> None:
     """Fuori dal Mac il controllo del jack reale non inventa dispositivi."""
     if sys.platform != "darwin":
@@ -132,12 +143,53 @@ def test_macos_analog_and_process_output_are_mac_only() -> None:
         assert macos_ax_place_window(1, 10, 10) is False
         assert macos_ax_hide_window(1, 320) is False
         assert macos_ax_window_origin(1) is None
+        assert macos_cg_window_bounds(1) is None
 
 
 def test_macos_mpv_geometry_uses_retina_pixels() -> None:
     """Sul Retina la geometria mpv raddoppia punti Qt, altrimenti la finestra nasce a metà."""
     assert macos_mpv_geometry(492, 280, 320, 519, 1.0) == "320x519+492+280"
     assert macos_mpv_geometry(492, 280, 320, 519, 2.0) == "640x1038+984+560"
+
+
+def test_macos_preview_uses_libmpv() -> None:
+    """Il client libmpv espone call/take_events come il canale IPC."""
+    from engines.mpv_lib import LibMpvClient, mpv_bundle_paths, reexec_with_mpv_libs
+
+    assert hasattr(LibMpvClient, "call")
+    assert hasattr(LibMpvClient, "take_events")
+    assert callable(mpv_bundle_paths)
+    assert callable(reexec_with_mpv_libs)
+
+
+def test_macos_engine_pins_preview_and_fullscreens_tv() -> None:
+    """Su macOS l'anteprima è libmpv nel widget Qt; il televisore copre lo schermo esterno."""
+    text = (
+        Path(__file__)
+        .resolve()
+        .parents[2]
+        .joinpath("engines", "mpv_engine.py")
+        .read_text(encoding="utf-8")
+    )
+    lib_text = (
+        Path(__file__)
+        .resolve()
+        .parents[2]
+        .joinpath("engines", "mpv_lib.py")
+        .read_text(encoding="utf-8")
+    )
+    assert "_ensure_libmpv" in text
+    assert "LibMpvClient" in text
+    assert "wid" in lib_text
+    assert "vo\": \"libmpv\"" in text or '"vo": "libmpv"' in text
+    assert "user-agent" in text
+    assert "create_renderer" in lib_text
+    assert "mpv_set_property" in lib_text
+    assert "_set_property_list" in lib_text
+    assert "--fs=no" in text
+    assert "--fs-screen=" in text
+    assert 'set_property", "fullscreen", False' in text
+    assert 'set_property", "fullscreen", True' not in text
 
 
 def test_parse_mpv_audio_device_help_reads_names() -> None:
@@ -169,8 +221,11 @@ if __name__ == "__main__":
     test_cached_time_survives_a_missing_reply()
     test_analog_jack_device_never_picks_tv_or_auto()
     test_macos_default_output_id_is_mac_only()
+    test_macos_headphone_output_is_analog()
     test_macos_analog_and_process_output_are_mac_only()
     test_macos_mpv_geometry_uses_retina_pixels()
+    test_macos_engine_pins_preview_and_fullscreens_tv()
+    test_macos_preview_uses_libmpv()
     test_parse_mpv_audio_device_help_reads_names()
     test_estimated_time_advances_only_while_playing()
     print("ok")

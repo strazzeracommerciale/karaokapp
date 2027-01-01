@@ -220,6 +220,21 @@ def format_track_display(
     return f"{body}{suffix}"
 
 
+def format_playlist_playback_suffix(track: dict) -> str:
+    """Suffisso tono/velocità per una riga di playlist, vuoto se originali."""
+    pitch = int(track.get("pitch_offset") or 0)
+    tempo = float(track.get("tempo_ratio") or 1.0)
+    parts: list[str] = []
+    if pitch:
+        sign = "+" if pitch > 0 else ""
+        parts.append(f"{sign}{pitch}")
+    if abs(tempo - 1.0) > 0.001:
+        parts.append(f"{int(round(tempo * 100))}%")
+    if not parts:
+        return ""
+    return "  " + " ".join(parts)
+
+
 def build_download_basename(artist: str, title: str, youtube_id: str) -> str:
     """Nome file univoco: Artista - Titolo [youtube_id] (fallback su id se titolo assente)."""
     artist_part = sanitize_filename_component(artist)

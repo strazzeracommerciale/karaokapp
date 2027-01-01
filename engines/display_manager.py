@@ -11,6 +11,13 @@ logger = logging.getLogger(__name__)
 
 # Cocoa: la menu bar sta a 24 e gli extra di stato a 25.
 _MACOS_LEVEL_ABOVE_MENU = 26
+# mpv sul televisore sta a 27: il logo a riposo deve coprirlo prima dello stop.
+_MACOS_LEVEL_ABOVE_VIDEO = 28
+# NSWindowAnimationBehaviorNone: evita lo scorrimento della finestra tra gli schermi.
+_MACOS_ANIMATION_NONE = 2
+# CanJoinAllSpaces | Stationary | FullScreenAuxiliary: HDMI resta sul TV
+# anche quando mpv è a schermo intero su un altro Space.
+_MACOS_COLLECTION_TV = 1 | 16 | 256
 
 
 class DisplayManager:
@@ -67,13 +74,38 @@ class DisplayManager:
             # Il fullscreen nativo crea uno Space: mpv resta fuori e il TV non lo mostra.
             window.show()
             window.raise_()
-            self.raise_over_system_chrome(window)
+            self.pin_window_to_screen(window, screen)
         else:
             window.showFullScreen()
         logger.debug("Fullscreen su schermo: %s", screen.name())
 
+    def pin_window_to_screen(
+        self, window: QWidget, screen: QScreen, *, above_video: bool = False
+    ) -> None:
+        """Tiene la finestra sullo schermo indicato, anche se Qt e Cocoa non coincidono."""
+        window.setGeometry(screen.geometry())
+        handle = window.windowHandle()
+        if handle is not None:
+            handle.setScreen(screen)
+        window.setGeometry(screen.geometry())
+        if sys.platform != "darwin":
+            return
+        self._macos_set_frame(window, screen)
+        if above_video:
+            self.raise_over_video(window)
+        else:
+            self.raise_over_system_chrome(window)
+
     def raise_over_system_chrome(self, window: QWidget) -> None:
         """Porta la finestra sopra menu bar e icone di stato sul Mac."""
+        self._macos_set_level(window, _MACOS_LEVEL_ABOVE_MENU)
+
+    def raise_over_video(self, window: QWidget) -> None:
+        """Porta il logo HDMI sopra il filmato mpv del televisore."""
+        self._macos_set_level(window, _MACOS_LEVEL_ABOVE_VIDEO)
+
+    def _macos_set_level(self, window: QWidget, level: int) -> None:
+        """Imposta il livello Cocoa della finestra, se siamo sul Mac."""
         if sys.platform != "darwin":
             return
         try:
@@ -81,9 +113,45 @@ class DisplayManager:
             view = ctypes.c_void_p(int(window.winId()))
             ns_window = _macos_msg(view, b"window")
             if ns_window:
-                _macos_msg_long(ns_window, b"setLevel:", _MACOS_LEVEL_ABOVE_MENU)
+                self._macos_prepare_window(ns_window)
+                _macos_msg_long(ns_window, b"setLevel:", level)
         except (OSError, ValueError) as exc:
             logger.warning("Livello finestra macOS non aggiornato: %s", exc)
+
+    def _macos_prepare_window(self, ns_window: ctypes.c_void_p) -> None:
+        """Toglie l'animazione e tiene la finestra sullo Space del televisore."""
+        _macos_msg_long(ns_window, b"setAnimationBehavior:", _MACOS_ANIMATION_NONE)
+        _macos_msg_long(ns_window, b"setCollectionBehavior:", _MACOS_COLLECTION_TV)
+        _macos_msg_bool(ns_window, b"setHidesOnDeactivate:", False)
+
+    def order_front(self, window: QWidget) -> None:
+        """Mostra la finestra senza attivarla, così Cocoa non la porta sul Mac."""
+        if sys.platform != "darwin":
+            window.raise_()
+            return
+        try:
+            window.winId()
+            view = ctypes.c_void_p(int(window.winId()))
+            ns_window = _macos_msg(view, b"window")
+            if ns_window:
+                self._macos_prepare_window(ns_window)
+                _macos_msg_none(ns_window, b"orderFrontRegardless")
+        except (OSError, ValueError) as exc:
+            logger.warning("Finestra macOS non portata in primo piano: %s", exc)
+
+    def _macos_set_frame(self, window: QWidget, screen: QScreen) -> None:
+        """Imposta il frame Cocoa: Qt da solo può lasciare la NSWindow fuori schermo."""
+        try:
+            window.winId()
+            view = ctypes.c_void_p(int(window.winId()))
+            ns_window = _macos_msg(view, b"window")
+            if not ns_window:
+                return
+            self._macos_prepare_window(ns_window)
+            frame = _macos_cocoa_frame(screen)
+            _macos_msg_rect(ns_window, b"setFrame:display:", frame, True)
+        except (OSError, ValueError) as exc:
+            logger.warning("Frame finestra macOS non aggiornato: %s", exc)
 
     def move_window_to_screen(self, window: QWidget, screen_index: int) -> bool:
         """Porta la finestra a schermo intero sullo schermo con l'indice dato."""
@@ -148,3 +216,55 @@ def _macos_msg_long(receiver: ctypes.c_void_p, selector: bytes, value: int) -> N
         ("objc_msgSend", lib)
     )
     send(receiver, _macos_sel(lib, selector), value)
+
+
+def _macos_msg_bool(receiver: ctypes.c_void_p, selector: bytes, value: bool) -> None:
+    """Invia un messaggio Objective-C con un BOOL."""
+    lib = _macos_lib()
+    send = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_bool)(
+        ("objc_msgSend", lib)
+    )
+    send(receiver, _macos_sel(lib, selector), value)
+
+
+def _macos_msg_none(receiver: ctypes.c_void_p, selector: bytes) -> None:
+    """Invia un messaggio Objective-C senza argomenti."""
+    lib = _macos_lib()
+    send = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)(
+        ("objc_msgSend", lib)
+    )
+    send(receiver, _macos_sel(lib, selector))
+
+
+class _MacosRect(ctypes.Structure):
+    """NSRect / CGRect in punti Cocoa."""
+
+    _fields_ = [
+        ("x", ctypes.c_double),
+        ("y", ctypes.c_double),
+        ("w", ctypes.c_double),
+        ("h", ctypes.c_double),
+    ]
+
+
+def _macos_cocoa_frame(screen: QScreen) -> _MacosRect:
+    """Converte la geometria Qt dello schermo nel frame Cocoa (origine in basso)."""
+    app = QApplication.instance()
+    primary = app.primaryScreen() if app is not None else screen
+    qt = screen.geometry()
+    primary_h = (
+        float(primary.geometry().height()) if primary is not None else float(qt.height())
+    )
+    cocoa_y = primary_h - float(qt.y()) - float(qt.height())
+    return _MacosRect(float(qt.x()), cocoa_y, float(qt.width()), float(qt.height()))
+
+
+def _macos_msg_rect(
+    receiver: ctypes.c_void_p, selector: bytes, frame: _MacosRect, display: bool
+) -> None:
+    """Invia setFrame:display: alla NSWindow."""
+    lib = _macos_lib()
+    send = ctypes.CFUNCTYPE(
+        None, ctypes.c_void_p, ctypes.c_void_p, _MacosRect, ctypes.c_bool
+    )(("objc_msgSend", lib))
+    send(receiver, _macos_sel(lib, selector), frame, display)

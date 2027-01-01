@@ -69,6 +69,9 @@ def _base_ydl_opts() -> dict:
         "no_warnings": True,
         "source_address": "0.0.0.0",
         "socket_timeout": config.YTDLP_SOCKET_TIMEOUT_SEC,
+        "retries": config.YTDLP_RETRIES,
+        "fragment_retries": config.YTDLP_RETRIES,
+        "extractor_retries": config.YTDLP_RETRIES,
     }
     ffmpeg = Path(config.FFMPEG_BIN)
     if ffmpeg.is_file():

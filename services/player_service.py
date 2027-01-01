@@ -3,7 +3,8 @@
 Un unico file viene riprodotto da due player VLC (stessa istanza libvlc): il primario,
 embeddato nel pannello operatore, porta anche l'audio; il secondario, embeddato nella
 finestra HDMI fullscreen, è muto per non duplicare il suono verso l'impianto. VLC
-gestisce internamente la sincronia audio/video di ciascun player. Nessun pitch/tempo.
+gestisce internamente la sincronia audio/video di ciascun player. Tono e velocità
+si applicano a ogni nuovo brano: originali, oppure quelli salvati in playlist.
 """
 
 import logging
@@ -11,6 +12,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
+import config
 from engines.vlc_engine import VlcEngine
 from engines.ytdlp_engine import YtdlpEngine
 from services.youtube_resolve import YoutubeResolveWorker
@@ -25,6 +27,7 @@ class PlayerService(QObject):
     track_ended = pyqtSignal()
     track_failed = pyqtSignal(dict, str)
     position_updated = pyqtSignal(float, float)
+    playback_stopped = pyqtSignal()
 
     def __init__(
         self,
@@ -50,8 +53,7 @@ class PlayerService(QObject):
     def play_track(self, track: dict, *_ignored, **_kwargs) -> None:
         """Carica e riproduce un brano sui due monitor.
 
-        Accetta argomenti extra (es. pitch/tempo) per compatibilità con i chiamanti,
-        ma li ignora: pitch e tempo non sono più supportati.
+        Tono e velocità arrivano dal dict del brano: 0 e 1.0 se mancano.
         Se serve risolvere uno stream YouTube, lo fa in background.
         """
         self._play_token += 1
@@ -104,10 +106,23 @@ class PlayerService(QObject):
         if not active:
             self._vlc2.stop()
             return
-        if self._current_path and self._vlc.is_playing():
+        media = False
+        checker = getattr(self._vlc, "has_media", None)
+        if callable(checker):
+            media = bool(checker())
+        playing = self._vlc.is_playing()
+        logger.info(
+            "Secondo schermo acceso: path=%s playing=%s media=%s",
+            bool(self._current_path),
+            playing,
+            media,
+        )
+        if self._current_path and (playing or media):
             start_time = max(0.0, self._vlc.get_time() / 1000.0)
             self._vlc2.load(self._current_path, start_time=start_time)
-            self._vlc2.play()
+            self._apply_speed_to_engines(self.speed())
+            if playing or media:
+                self._vlc2.play()
 
     def _local_or_cached_playback(self, track: dict) -> tuple[str, str | None]:
         """File locale, oppure URL già noto. Lo stream YouTube si risolve dopo."""
@@ -128,6 +143,9 @@ class PlayerService(QObject):
         self.stop()
         self._current_track = track
         self._current_path = path
+        pitch, tempo = self._track_playback_settings(track)
+        self.set_semitones(pitch)
+        self.set_speed(tempo)
         self._vlc.set_end_callback(self._on_playback_ended)
         self._vlc.set_mute(False)
         self._vlc.load(path, start_time=start_time, audio_url=audio_url)
@@ -136,6 +154,7 @@ class PlayerService(QObject):
         self._vlc.set_volume(self._volume)
         if self._vlc2 is not None and self._secondary_active:
             self._vlc2.load(path, start_time=start_time)
+            self._apply_speed_to_engines(tempo)
             self._vlc2.play()
         self.track_started.emit(track)
         logger.info("Riproduzione avviata: %s", track.get("title"))
@@ -193,11 +212,13 @@ class PlayerService(QObject):
         """Ferma la riproduzione corrente su entrambi i monitor."""
         self._play_token += 1
         self._vlc.set_end_callback(None)
+        self._current_track = None
+        self._current_path = None
+        # Il televisore deve mostrare il logo prima che mpv sparisca.
+        self.playback_stopped.emit()
         self._vlc.stop()
         if self._vlc2 is not None:
             self._vlc2.stop()
-        self._current_track = None
-        self._current_path = None
 
     def seek(self, seconds: float) -> None:
         """Salta alla posizione indicata in secondi su entrambi i monitor."""
@@ -226,6 +247,35 @@ class PlayerService(QObject):
         if hasattr(self._vlc, "semitones"):
             return int(self._vlc.semitones())
         return 0
+
+    def set_speed(self, ratio: float) -> bool:
+        """Imposta la velocità su primario e secondario, se il motore la supporta."""
+        target = max(config.TEMPO_MIN_RATIO, min(config.TEMPO_MAX_RATIO, float(ratio)))
+        return self._apply_speed_to_engines(target)
+
+    def speed(self) -> float:
+        """Velocità corrente rispetto all'originale, oppure 1.0."""
+        if hasattr(self._vlc, "speed"):
+            return float(self._vlc.speed())
+        return config.TEMPO_DEFAULT_RATIO
+
+    def _track_playback_settings(self, track: dict) -> tuple[int, float]:
+        """Tono e velocità da applicare al brano. Senza valori salvati: 0 e 1.0."""
+        pitch = int(track.get("pitch_offset") or 0)
+        pitch = max(config.PITCH_MIN_SEMITONES, min(config.PITCH_MAX_SEMITONES, pitch))
+        tempo = float(track.get("tempo_ratio") or config.TEMPO_DEFAULT_RATIO)
+        tempo = max(config.TEMPO_MIN_RATIO, min(config.TEMPO_MAX_RATIO, tempo))
+        return pitch, tempo
+
+    def _apply_speed_to_engines(self, ratio: float) -> bool:
+        """Propaga la velocità ai motori che la espongono."""
+        applied = False
+        if hasattr(self._vlc, "set_speed"):
+            result = self._vlc.set_speed(ratio)
+            applied = True if result is None else bool(result)
+        if self._vlc2 is not None and hasattr(self._vlc2, "set_speed"):
+            self._vlc2.set_speed(ratio)
+        return applied
 
     def current_local_path(self) -> str | None:
         """Restituisce il path del file locale in riproduzione, o None se stream remoto."""

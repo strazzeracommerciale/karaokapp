@@ -31,6 +31,7 @@ _datas = [
     (str(ROOT / "assets" / "style_b.qss"), "assets"),
     (str(ROOT / "assets" / "style_plancia_a.qss"), "assets"),
     (str(ROOT / "assets" / "style_plancia_b.qss"), "assets"),
+    (str(ROOT / "assets" / "karaoke_manager_logo.png"), "assets"),
     (str(ROOT / "db" / "schema.sql"), "db"),
     *pyqt_datas,
     *yt_datas,

@@ -157,9 +157,11 @@ class SearchEngine:
             "no_warnings": True,
             "skip_download": True,
             "extract_flat": True,
-            "ignoreerrors": True,
+            "ignoreerrors": False,
             "source_address": "0.0.0.0",
             "socket_timeout": config.YTDLP_SOCKET_TIMEOUT_SEC,
+            "retries": config.YTDLP_RETRIES,
+            "extractor_retries": config.YTDLP_RETRIES,
         }
         results: list[dict] = []
         self._youtube_search_failed = False

@@ -24,12 +24,34 @@ def test_hdmi_overlay_uses_object_names_without_inline_styles() -> None:
         assert overlay._title.objectName() == "hdmiTitle"
         assert overlay._singer.objectName() == "hdmiSinger"
         assert overlay._next.objectName() == "hdmiNext"
+        assert overlay._logo.objectName() == "hdmiLogo"
+        assert window._logo.objectName() == "hdmiLogo"
+        assert not overlay._logo.pixmap().isNull()
         assert window.styleSheet() == ""
         assert window.video_output_widget().styleSheet() == ""
         assert overlay.styleSheet() == ""
         assert overlay._title.styleSheet() == ""
         assert overlay._singer.styleSheet() == ""
         assert overlay._next.styleSheet() == ""
+    finally:
+        window.close()
+
+
+def test_hdmi_pin_keeps_overlay_on_given_geometry() -> None:
+    """Dopo uno skip l'annuncio torna sulla geometria dello schermo esterno."""
+    from PyQt6.QtCore import QRect
+
+    window = HdmiWindow()
+    try:
+        window.set_external_active(True)
+        window.setGeometry(QRect(-1680, -30, 1920, 1080))
+        window.announce("Ada", "Albachiara", "Vasco Rossi")
+        _app.processEvents()
+        target = QRect(1680, 0, 1920, 1080)
+        window.pin_to_geometry(target)
+        _app.processEvents()
+        assert window.geometry() == target
+        assert window._overlay.geometry() == target
     finally:
         window.close()
 
@@ -66,6 +88,11 @@ def test_hdmi_overlay_follows_theme_and_skin_stylesheets() -> None:
             window.show_idle()
             _app.processEvents()
             assert "attesa" in window._overlay._title.text().lower()
+            assert window._overlay.isVisible()
+            assert window._overlay._logo.isVisible()
+            window.show_video()
+            _app.processEvents()
+            assert not window._overlay.isVisible()
         applied = _app.styleSheet()
         assert "QWidget#hdmiOverlay" in applied
         assert "#6ec5e8" in applied
@@ -78,5 +105,6 @@ def test_hdmi_overlay_follows_theme_and_skin_stylesheets() -> None:
 
 if __name__ == "__main__":
     test_hdmi_overlay_uses_object_names_without_inline_styles()
+    test_hdmi_pin_keeps_overlay_on_given_geometry()
     test_hdmi_overlay_follows_theme_and_skin_stylesheets()
     print("ok")

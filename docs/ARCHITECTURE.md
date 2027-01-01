@@ -46,6 +46,7 @@ Su Windows e macOS la riproduzione usa mpv.
 | Modulo | Ruolo |
 |--------|-------|
 | `main_window.py` | Finestra principale karaoke: player, coda, ricerca, libreria, tono |
+| `video_output_widget.py` | Riquadro anteprima: HWND su Windows, widget OpenGL Qt su macOS |
 | `search_widget.py` | Ricerca unificata locale + YouTube (karaoke) |
 | `queue_widget.py` | Visualizzazione e gestione coda sessione |
 | `playlist_widget.py` | CRUD playlist karaoke |
@@ -80,7 +81,8 @@ Su Windows e macOS la riproduzione usa mpv.
 
 | Modulo | Ruolo |
 |--------|-------|
-| `mpv_engine.py` | Motore Windows e macOS: embed `--wid`, cache eventi, tono Rubber Band |
+| `mpv_engine.py` | Motore Windows e macOS: embed `--wid` su Windows; su macOS anteprima libmpv nel widget Qt e TV che copre lo schermo esterno senza Space a schermo intero, cache eventi, tono Rubber Band |
+| `mpv_lib.py` | Carica libmpv nel processo Qt su macOS: un mpv separato non può incorporarsi nella NSView |
 | `vlc_engine.py` | Wrapper python-vlc, usato solo se manca mpv |
 | `ytdlp_engine.py` | Stream, download e metadati YouTube in un solo `extract_info` quando si scarica |
 | `search_engine.py` | Ricerca fuzzy locale + query YouTube per `track_type` |
@@ -116,8 +118,12 @@ si spegne: resta in pausa e, al ritorno, fa un solo salto.
 
 Solo karaoke, su Windows e macOS. `PlayerService.set_semitones()` arriva a mpv.
 A tono zero Rubber Band è spento. Il primo scostamento inserisce il filtro;
-i clic successivi aggiornano il pitch. L'intervallo è −5…+5 semitoni, senza
-cambiare la velocità. I clic rapidi sono raggruppati (`PITCH_DEBOUNCE_MS`).
+i clic successivi aggiornano il pitch. L'intervallo è −5…+5 semitoni.
+La velocità è indipendente, da 50% a 150%. I clic rapidi del tono sono
+raggruppati (`PITCH_DEBOUNCE_MS`). Ogni nuovo brano riparte da tono 0 e
+velocità 100%, salvo richiamo da playlist: lì `playlist_tracks` conserva
+`pitch_offset` e `tempo_ratio`, e la coda li riprende solo se
+`playlist_id` è valorizzato.
 
 ### Download YouTube
 
@@ -153,8 +159,12 @@ consumatori (pill UI, abilitazione controlli player, guard nei flow).
 ### Skin e overlay HDMI
 
 `SkinService` ripristina all'avvio la skin salvata alla chiusura. I fogli QSS
-descrivono anche l'overlay HDMI (`hdmiOverlay`, `hdmiTitle`, `hdmiSinger`,
+descrivono anche l'overlay HDMI (`hdmiOverlay`, `hdmiLogo`, `hdmiTitle`, `hdmiSinger`,
 `hdmiNext`): l'annuncio sul televisore resta scuro e a caratteri grandi.
+Quando non c'è un filmato, Stop compreso, il televisore mostra il logo
+`assets/karaoke_manager_logo.png` invece del desktop o di uno schermo nero.
+Su macOS il filmato del televisore resta sullo Space normale. A riposo il logo
+sta sopra mpv e copre il televisore prima che il filmato si nasconda.
 
 ---
 

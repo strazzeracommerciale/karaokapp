@@ -5,6 +5,8 @@ import sqlite3
 from pathlib import Path
 from typing import Literal
 
+import config
+
 logger = logging.getLogger(__name__)
 
 PlaylistMode = Literal["karaoke", "dj"]
@@ -54,7 +56,8 @@ class PlaylistService:
         """Restituisce i brani di una playlist nell'ordine salvato."""
         rows = self._conn.execute(
             """SELECT t.id, t.title, t.artist, t.local_path, t.source,
-                      t.duration_sec, t.track_type, pt.position
+                      t.duration_sec, t.track_type, pt.position, pt.playlist_id,
+                      pt.pitch_offset, pt.tempo_ratio
                FROM playlist_tracks pt
                JOIN tracks t ON t.id = pt.track_id
                WHERE pt.playlist_id = ?
@@ -65,6 +68,9 @@ class PlaylistService:
         for row in rows:
             local_path = row["local_path"]
             ready = row["source"] == "local" or bool(local_path and Path(local_path).exists())
+            keys = row.keys()
+            pitch = row["pitch_offset"] if "pitch_offset" in keys else 0
+            tempo = row["tempo_ratio"] if "tempo_ratio" in keys else 1.0
             tracks.append(
                 {
                     "id": row["id"],
@@ -75,6 +81,9 @@ class PlaylistService:
                     "duration_sec": row["duration_sec"],
                     "track_type": row["track_type"],
                     "position": row["position"],
+                    "playlist_id": row["playlist_id"],
+                    "pitch_offset": int(pitch or 0),
+                    "tempo_ratio": float(tempo or 1.0),
                     "ready": ready,
                 }
             )
@@ -162,6 +171,30 @@ class PlaylistService:
             old_position,
             new_position,
         )
+
+    def save_playback(
+        self,
+        playlist_id: int,
+        track_id: int,
+        pitch_offset: int,
+        tempo_ratio: float,
+    ) -> None:
+        """Salva tono e velocità del brano in quella playlist."""
+        pitch = max(
+            config.PITCH_MIN_SEMITONES,
+            min(config.PITCH_MAX_SEMITONES, int(pitch_offset)),
+        )
+        tempo = max(
+            config.TEMPO_MIN_RATIO,
+            min(config.TEMPO_MAX_RATIO, float(tempo_ratio)),
+        )
+        with self._conn:
+            self._conn.execute(
+                """UPDATE playlist_tracks
+                   SET pitch_offset = ?, tempo_ratio = ?
+                   WHERE playlist_id = ? AND track_id = ?""",
+                (pitch, tempo, playlist_id, track_id),
+            )
 
     def remove_track(self, playlist_id: int, track_id: int) -> None:
         """Rimuove un brano dalla playlist."""

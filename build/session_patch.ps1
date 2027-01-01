@@ -54,10 +54,10 @@ function Get-ChangedFiles($baseline) {
 
 function Write-PatchFile($baseline, $targetPath) {
     if ($baseline -eq "EMPTY") {
-        git -C $Root diff | Set-Content -Path $targetPath -Encoding UTF8
+        git -C $Root diff --binary | Set-Content -Path $targetPath -Encoding UTF8
         return
     }
-    git -C $Root diff $baseline | Set-Content -Path $targetPath -Encoding UTF8
+    git -C $Root diff --binary $baseline | Set-Content -Path $targetPath -Encoding UTF8
 }
 
 Set-Location $Root

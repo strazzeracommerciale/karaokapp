@@ -84,6 +84,38 @@ def diff_manifests(old: dict, new: dict) -> dict:
     }
 
 
+def manifest_program_hashes(manifest: dict) -> dict[str, str]:
+    """Mappa path → sha256 dei soli file di programma elencati nel manifest."""
+    hashes: dict[str, str] = {}
+    for item in manifest.get("files") or []:
+        if not isinstance(item, dict):
+            continue
+        rel = normalize_rel(str(item.get("path") or ""))
+        if not rel or is_protected_path(rel):
+            continue
+        hashes[rel] = str(item.get("sha256") or "").lower()
+    return hashes
+
+
+def manifests_differ(local: dict, published: dict) -> bool:
+    """True se i manifest elencano hash di programma diversi."""
+    return manifest_program_hashes(local) != manifest_program_hashes(published)
+
+
+def install_differs_from_manifest(root: Path, manifest: dict) -> bool:
+    """True se un file locale manca o ha un hash diverso dal manifest pubblicato."""
+    expected = manifest_program_hashes(manifest)
+    if not expected:
+        return False
+    for rel, digest in expected.items():
+        path = root / rel
+        if not path.is_file():
+            return True
+        if sha256_file(path) != digest:
+            return True
+    return False
+
+
 def verify_package_tree(root: Path) -> list[str]:
     """Errori che impediscono di pubblicare l'installer. Lista vuota se è sano."""
     errors: list[str] = []

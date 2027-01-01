@@ -318,6 +318,7 @@ class MainWindow(QMainWindow):
 
         self._video_output = VideoOutputWidget()
         self._video_output.setMinimumWidth(240)
+        self._video_output.clicked.connect(self._toggle_preview)
         self._stage_panel = StagePanel(self._video_output)
         self._stage_panel.setSizePolicy(
             QSizePolicy.Policy.Expanding,
@@ -401,6 +402,7 @@ class MainWindow(QMainWindow):
         self._player_widget = PlayerWidget()
         if sys.platform in {"win32", "darwin"}:
             self._player_widget.enable_pitch_controls()
+            self._player_widget.enable_speed_controls()
         root.addWidget(self._player_widget, stretch=0)
 
         self._preview_maximized = False
@@ -502,6 +504,7 @@ class MainWindow(QMainWindow):
             (flow.player_reset_requested, self._player_widget.reset),
             (flow.player_reset_requested, self._stage_panel.set_idle),
             (flow.track_info_updated, self._player_widget.set_track_info),
+            (flow.track_info_updated, self._sync_playback_controls),
             (flow.track_info_updated, self._on_stage_track_info),
             (
                 flow.start_save_enabled_changed,
@@ -554,6 +557,13 @@ class MainWindow(QMainWindow):
         target = self._stage_panel if plancia else self._video_output
         if current is target:
             return
+        # Su macOS il riquadro è un QOpenGLWidget: spostarlo ricrea il contesto.
+        # Il renderer mpv va spento prima, altrimenti il thread video crasha.
+        client = getattr(self._video_output, "mpv_client", None)
+        detach = getattr(self._video_output, "detach_mpv", None)
+        attach = getattr(self._video_output, "attach_mpv", None)
+        if sys.platform == "darwin" and client is not None and callable(detach):
+            detach()
         if plancia:
             stage_layout = self._stage_panel.layout()
             if stage_layout is not None:
@@ -567,6 +577,8 @@ class MainWindow(QMainWindow):
             self._main_splitter.insertWidget(0, target)
         target.show()
         self._video_output.show()
+        if sys.platform == "darwin" and client is not None and callable(attach):
+            attach(client)
 
     def _place_filler(self, plancia: bool) -> None:
         """In Plancia il sottofondo scende nel dock; in Classica resta in alto."""
@@ -615,6 +627,8 @@ class MainWindow(QMainWindow):
         self._player_widget.set_start_here_clicked.connect(self._on_set_start_here)
         self._player_widget.pitch_delta_requested.connect(self._on_pitch_delta)
         self._player_widget.pitch_reset_requested.connect(self._on_pitch_reset)
+        self._player_widget.speed_delta_requested.connect(self._on_speed_delta)
+        self._player_widget.speed_reset_requested.connect(self._on_speed_reset)
         self._queue_widget.next_singer_clicked.connect(self._on_next_singer)
         self._queue_widget.reorder_requested.connect(self._on_reorder)
         self._queue_widget.remove_requested.connect(self._on_remove)
@@ -928,8 +942,7 @@ class MainWindow(QMainWindow):
             return
         if self._update_service.is_busy:
             return
-        pending = self._update_service.pending_release()
-        self._update_manual_check = pending is None
+        self._update_manual_check = True
         self._update_btn.setEnabled(False)
         self._update_service.one_click_update()
 
@@ -1098,6 +1111,50 @@ class MainWindow(QMainWindow):
         self._pitch_pending = None
         self._player.set_semitones(target)
         self._player_widget.set_pitch_label(self._player.semitones())
+        self._persist_playlist_playback()
+
+    def _on_speed_delta(self, delta: int) -> None:
+        """Alza o abbassa la velocità di un passo."""
+        if self._player is None:
+            return
+        target = self._player.speed() + (delta * config.TEMPO_STEP)
+        self._player.set_speed(target)
+        self._player_widget.set_speed_label(self._player.speed())
+        self._persist_playlist_playback()
+
+    def _on_speed_reset(self) -> None:
+        """Riporta la velocità all'originale."""
+        if self._player is None:
+            return
+        self._player.set_speed(config.TEMPO_DEFAULT_RATIO)
+        self._player_widget.set_speed_label(self._player.speed())
+        self._persist_playlist_playback()
+
+    def _sync_playback_controls(self, *_args) -> None:
+        """Allinea le etichette di tono e velocità al brano appena partito."""
+        if self._player is None:
+            return
+        self._player_widget.set_pitch_label(self._player.semitones())
+        self._player_widget.set_speed_label(self._player.speed())
+
+    def _persist_playlist_playback(self) -> None:
+        """Salva tono e velocità solo se il brano è partito da una playlist."""
+        if self._player is None:
+            return
+        track = self._player.get_state().get("current_track") or {}
+        playlist_id = track.get("playlist_id")
+        track_id = track.get("id")
+        if playlist_id is None or track_id is None:
+            return
+        pitch = self._player.semitones()
+        tempo = self._player.speed()
+        if self._playlist is not None:
+            self._playlist.save_playback(int(playlist_id), int(track_id), pitch, tempo)
+        queue_id = track.get("queue_id")
+        if self._queue is not None and queue_id is not None:
+            self._queue.update_playback(int(queue_id), pitch, tempo)
+        if self._playlist_widget.current_playlist_id() == int(playlist_id):
+            self._on_playlist_load_tracks(int(playlist_id))
 
     def set_external_available(self, available: bool) -> None:
         """Abilita il pulsante solo se è presente un secondo schermo."""
@@ -1317,6 +1374,15 @@ class MainWindow(QMainWindow):
 
     def eventFilter(self, obj, event) -> bool:
         """Scorciatoie globali (anche in campi testo) e playback (solo fuori dai campi)."""
+        if (
+            event.type() == QEvent.Type.MouseButtonPress
+            and event.button() == Qt.MouseButton.LeftButton
+            and self._video_output.isVisible()
+        ):
+            local = self._video_output.mapFromGlobal(event.globalPosition().toPoint())
+            if self._video_output.rect().contains(local):
+                self._toggle_preview()
+                return True
         if event.type() != QEvent.Type.KeyPress:
             return super().eventFilter(obj, event)
         if QApplication.activeModalWidget() is not None:
@@ -1334,11 +1400,17 @@ class MainWindow(QMainWindow):
             self._toggle_preview_shortcut()
             return True
 
+        playback_action = self._shortcuts.match_playback(combination)
+        pending = (
+            self._karaoke_flow is not None
+            and self._karaoke_flow.pending_track() is not None
+        )
         focus = QApplication.focusWidget()
-        if isinstance(focus, QLineEdit):
+        if isinstance(focus, QLineEdit) and not (
+            pending and playback_action == ACTION_PLAY_PAUSE
+        ):
             return super().eventFilter(obj, event)
 
-        playback_action = self._shortcuts.match_playback(combination)
         if playback_action is not None:
             self._handle_playback_shortcut(playback_action)
             return True
@@ -1378,6 +1450,7 @@ class MainWindow(QMainWindow):
             if plancia_active:
                 self._filler_source.setVisible(False)
             self._preview_maximized = True
+            logger.debug("Anteprima ingrandita")
         else:
             if self._saved_main_sizes is not None:
                 self._main_splitter.setSizes(self._saved_main_sizes)
@@ -1386,6 +1459,7 @@ class MainWindow(QMainWindow):
             self._player_widget.setVisible(True)
             self._filler_source.setVisible(True)
             self._preview_maximized = False
+            logger.debug("Anteprima ripristinata")
 
     def _on_queue_play(self, queue_id: int) -> None:
         """Riproduce un brano arbitrario richiamato dalla coda."""

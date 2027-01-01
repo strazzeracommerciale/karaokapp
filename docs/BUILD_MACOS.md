@@ -61,7 +61,7 @@ lipo -archs dist/KaraokeManager.app/Contents/MacOS/bin/ffmpeg
 | Problema | Azione |
 |----------|--------|
 | Gatekeeper blocca l'app | Tasto destro → Apri (prima volta) |
-| Video nero | Verificare che `mpv.app` sia in `Contents/MacOS`; controllare `logs/karaoke_manager.log` |
+| Video nero o fuori margine | Verificare che `mpv.app` sia in `Contents/MacOS`; il TV deve andare a schermo intero mpv e l'anteprima restare nel riquadro Qt. Click, Alt+X o Esc ingrandiscono il riquadro. Controllare `logs/karaoke_manager.log` |
 | yt-dlp / SSL | `certifi` incluso; verificare connessione rete |
 | Tono spento | mpv deve includere Rubber Band |
 

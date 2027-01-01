@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from utils.text import format_track_display
+from utils.text import format_playlist_playback_suffix, format_track_display
 
 logger = logging.getLogger(__name__)
 
@@ -94,7 +94,11 @@ class PlaylistWidget(QWidget):
         for track in tracks:
             ready = "" if track.get("ready", True) else "  (file mancante)"
             item = QListWidgetItem(
-                format_track_display(track.get("title", ""), track.get("artist"), suffix=ready)
+                format_track_display(
+                    track.get("title", ""),
+                    track.get("artist"),
+                    suffix=ready + format_playlist_playback_suffix(track),
+                )
             )
             item.setData(Qt.ItemDataRole.UserRole, track)
             self._list.addItem(item)

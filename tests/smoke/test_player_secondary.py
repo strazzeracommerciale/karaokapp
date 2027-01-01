@@ -20,6 +20,7 @@ def test_enable_secondary_loads_at_primary_time() -> None:
     primary.is_playing.return_value = True
     primary.get_duration.return_value = 180.0
     primary.get_position.return_value = 0.1
+    primary.speed.return_value = 1.0
     secondary = MagicMock()
     service = PlayerService(primary, None, secondary)
     service._current_path = r"C:\brani\festa.mp4"

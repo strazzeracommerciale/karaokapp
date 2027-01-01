@@ -12,13 +12,18 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from PyQt6.QtCore import QObject, QSettings, QThread, QTimer, pyqtSignal
 
 import config
-from services.update_plan import stage_delta_zip
-from utils.version_compare import is_newer_version, normalize_version_label
+from services.update_plan import (
+    install_differs_from_manifest,
+    manifests_differ,
+    stage_delta_zip,
+)
+from utils.version_compare import is_newer_version, normalize_version_label, version_tuple
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +39,7 @@ class ReleaseInfo:
     download_size: int
     asset_id: int = 0
     kind: str = "installer"
+    asset_updated_at: str = ""
 
 
 def update_client_enabled() -> bool:
@@ -64,11 +70,83 @@ def github_request_headers(*, accept: str = "application/vnd.github+json") -> di
     headers = {
         "User-Agent": config.UPDATE_USER_AGENT,
         "Accept": accept,
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
     }
     token = config.resolve_update_github_token()
     if token:
         headers["Authorization"] = f"Bearer {token}"
     return headers
+
+
+def select_latest_published_release(releases: list) -> dict | None:
+    """Sceglie la release pubblicata con il numero di versione più alto.
+
+    Ignora bozze e prerelease. A parità di versione tiene la prima voce,
+    perché l'API GitHub elenca per prima la più recente.
+    """
+    best: dict | None = None
+    best_version = ""
+    for release in releases:
+        if not isinstance(release, dict):
+            continue
+        if release.get("draft") or release.get("prerelease"):
+            continue
+        version = normalize_version_label(str(release.get("tag_name") or ""))
+        if not version:
+            continue
+        if best is None or is_newer_version(version, best_version):
+            best = release
+            best_version = version
+    return best
+
+
+def github_timestamp(raw: str) -> float:
+    """Converte un timestamp ISO GitHub in epoch UTC. 0 se non valido."""
+    text = (raw or "").strip()
+    if not text:
+        return 0.0
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        logger.warning("Timestamp GitHub non valido: %s", raw)
+        return 0.0
+
+
+def local_install_root() -> Path:
+    """Cartella i cui file di programma si confrontano con il manifest pubblicato."""
+    if sys.platform == "darwin" and getattr(sys, "frozen", False):
+        return current_macos_app_bundle()
+    return config.INSTALL_DIR
+
+
+def windows_layout_install(root: Path) -> bool:
+    """True se l'installazione ha il layout Windows con manifest o exe."""
+    return (root / "KaraokeManager.exe").is_file() or (
+        root / config.UPDATE_MANIFEST_ASSET
+    ).is_file()
+
+
+def load_local_manifest(root: Path) -> dict | None:
+    """Legge manifest.json locale, se presente e valido."""
+    path = root / config.UPDATE_MANIFEST_ASSET
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        logger.warning("Manifest locale illeggibile (%s): %s", path, exc)
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def local_install_mtime(root: Path) -> float:
+    """Data di modifica dell'installazione locale, per confrontare un dmg ripubblicato."""
+    try:
+        return root.stat().st_mtime
+    except OSError as exc:
+        logger.warning("Data installazione non leggibile (%s): %s", root, exc)
+        return 0.0
 
 
 def _format_github_http_error(exc: urllib.error.HTTPError) -> str:
@@ -97,11 +175,19 @@ class _UpdateCheckWorker(QThread):
     completed = pyqtSignal(object)
     failed = pyqtSignal(str)
 
-    def __init__(self, repo: str, asset_name: str, current_version: str) -> None:
+    def __init__(
+        self,
+        repo: str,
+        asset_name: str,
+        current_version: str,
+        *,
+        thorough: bool = False,
+    ) -> None:
         super().__init__()
         self._repo = repo
         self._asset_name = asset_name
         self._current_version = current_version
+        self._thorough = thorough
 
     def run(self) -> None:
         try:
@@ -123,10 +209,21 @@ class _UpdateCheckWorker(QThread):
                     return
                 self.completed.emit(None)
                 return
-            if not is_newer_version(info.version, self._current_version):
-                self.completed.emit(None)
+            if is_newer_version(info.version, self._current_version):
+                self.completed.emit(info)
                 return
-            self.completed.emit(info)
+            if (
+                self._thorough
+                and version_tuple(info.version) == version_tuple(self._current_version)
+                and self._same_version_needs_refresh(release, info)
+            ):
+                logger.info(
+                    "Release %s ripubblicata: i file installati non coincidono con GitHub",
+                    info.tag,
+                )
+                self.completed.emit(info)
+                return
+            self.completed.emit(None)
         except urllib.error.HTTPError as exc:
             logger.exception("Controllo aggiornamenti fallito (HTTP)")
             self.failed.emit(_format_github_http_error(exc))
@@ -140,6 +237,13 @@ class _UpdateCheckWorker(QThread):
             return json.loads(response.read().decode("utf-8"))
 
     def _fetch_latest_release(self) -> dict | None:
+        releases = self._api_request(
+            f"https://api.github.com/repos/{self._repo}/releases?per_page=30"
+        )
+        if isinstance(releases, list):
+            chosen = select_latest_published_release(releases)
+            if chosen is not None:
+                return chosen
         url = f"https://api.github.com/repos/{self._repo}/releases/latest"
         try:
             data = self._api_request(url)
@@ -147,13 +251,49 @@ class _UpdateCheckWorker(QThread):
         except urllib.error.HTTPError as exc:
             if exc.code != 404:
                 raise
-        releases = self._api_request(f"https://api.github.com/repos/{self._repo}/releases")
-        if not isinstance(releases, list):
-            return None
-        for release in releases:
-            if isinstance(release, dict) and not release.get("draft"):
-                return release
         return None
+
+    def _same_version_needs_refresh(self, release: dict, info: ReleaseInfo) -> bool:
+        """True se la stessa versione è stata ripubblicata con file diversi."""
+        root = local_install_root()
+        if windows_layout_install(root):
+            published = self._download_release_manifest(release)
+            if published is None:
+                return False
+            local_manifest = load_local_manifest(root)
+            if local_manifest is not None and manifests_differ(local_manifest, published):
+                return True
+            return install_differs_from_manifest(root, published)
+        asset_ts = github_timestamp(info.asset_updated_at)
+        local_ts = local_install_mtime(root)
+        return asset_ts > 0 and local_ts > 0 and asset_ts > local_ts
+
+    def _download_release_manifest(self, release: dict) -> dict | None:
+        """Scarica manifest.json allegato alla release."""
+        assets = release.get("assets") or []
+        chosen: dict | None = None
+        for asset in assets:
+            if isinstance(asset, dict) and str(asset.get("name") or "") == (
+                config.UPDATE_MANIFEST_ASSET
+            ):
+                chosen = asset
+                break
+        if chosen is None:
+            logger.warning("Release senza %s", config.UPDATE_MANIFEST_ASSET)
+            return None
+        asset_id = int(chosen.get("id") or 0)
+        if asset_id > 0:
+            url = f"https://api.github.com/repos/{self._repo}/releases/assets/{asset_id}"
+            headers = github_request_headers(accept="application/octet-stream")
+        else:
+            url = str(chosen.get("browser_download_url") or "")
+            headers = github_request_headers()
+        if not url:
+            return None
+        request = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(request, timeout=30) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        return payload if isinstance(payload, dict) else None
 
     def _release_to_info(self, release: dict) -> ReleaseInfo | None:
         tag = str(release.get("tag_name") or "")
@@ -162,6 +302,7 @@ class _UpdateCheckWorker(QThread):
         download_url = ""
         download_size = 0
         asset_id = 0
+        asset_updated_at = ""
         kind = "installer"
         delta_name = f"{config.UPDATE_DELTA_PREFIX}{self._current_version}.zip"
         chosen: dict | None = None
@@ -190,6 +331,7 @@ class _UpdateCheckWorker(QThread):
             download_url = str(chosen.get("browser_download_url") or "")
             download_size = int(chosen.get("size") or 0)
             asset_id = int(chosen.get("id") or 0)
+            asset_updated_at = str(chosen.get("updated_at") or "")
         if not download_url and asset_id <= 0:
             missing = self._asset_name
             if sys.platform == "darwin":
@@ -205,6 +347,7 @@ class _UpdateCheckWorker(QThread):
             download_size=download_size,
             asset_id=asset_id,
             kind=kind,
+            asset_updated_at=asset_updated_at,
         )
 
 
@@ -300,13 +443,10 @@ class UpdateService(QObject):
         QTimer.singleShot(config.UPDATE_CHECK_DELAY_MS, self.check_for_updates)
 
     def one_click_update(self) -> None:
-        """Un click: usa la release in cache o controlla e applica subito."""
+        """Un click: interroga sempre GitHub e installa l'ultima release."""
         if self._busy:
             return
-        pending = self._pending_release
-        if pending is not None and not self._is_skipped(pending.version):
-            self.download_update(pending)
-            return
+        self._pending_release = None
         self._auto_apply_after_check = True
         self.check_for_updates(manual=True)
 
@@ -325,6 +465,7 @@ class UpdateService(QObject):
             config.UPDATE_GITHUB_REPO,
             asset_name,
             config.APP_VERSION,
+            thorough=manual,
         )
         self._check_worker.completed.connect(self._on_check_completed)
         self._check_worker.failed.connect(self._on_check_failed)
@@ -443,7 +584,10 @@ class UpdateService(QObject):
             return
         if not isinstance(release, ReleaseInfo):
             return
-        if self._is_skipped(release.version):
+        same_version_refresh = version_tuple(release.version) == version_tuple(
+            config.APP_VERSION
+        )
+        if self._is_skipped(release.version) and not same_version_refresh:
             self._pending_release = None
             self.up_to_date.emit()
             return

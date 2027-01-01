@@ -10,7 +10,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from services.update_plan import (
     build_manifest,
     diff_manifests,
+    install_differs_from_manifest,
     is_protected_path,
+    manifests_differ,
     stage_delta_zip,
     verify_package_tree,
 )
@@ -59,6 +61,20 @@ def test_stage_rejects_protected_delete(tmp_path: Path) -> None:
         assert "protetto" in str(exc)
         return
     raise AssertionError("doveva rifiutare la cancellazione del database")
+
+
+def test_install_differs_when_local_hash_changes(tmp_path: Path) -> None:
+    root = tmp_path / "install"
+    (root / "_internal").mkdir(parents=True)
+    (root / "KaraokeManager.exe").write_bytes(b"one")
+    (root / "_internal" / "python312.dll").write_bytes(b"dll")
+    published = build_manifest(root, "3.0.3")
+    assert not install_differs_from_manifest(root, published)
+    (root / "KaraokeManager.exe").write_bytes(b"two")
+    assert install_differs_from_manifest(root, published)
+    rebuilt = build_manifest(root, "3.0.3")
+    assert manifests_differ(published, rebuilt)
+    assert not manifests_differ(rebuilt, rebuilt)
 
 
 def test_verify_rejects_python313_forwarder(tmp_path: Path) -> None:

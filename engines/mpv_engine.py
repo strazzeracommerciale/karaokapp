@@ -1,9 +1,9 @@
 """Motore mpv con la stessa interfaccia di VlcEngine.
 
 Su Windows il dialogo usa named pipe e l'embed passa da HWND.
-Su macOS il dialogo usa un socket Unix. Il mpv attuale apre una finestra propria:
-la si allinea al widget Qt. Sul televisore la finestra nasce già sullo schermo
-esterno: la geometria da sola, partendo dal Mac, non la sposta.
+Su macOS l'anteprima usa libmpv nello stesso processo: il video sta nel widget Qt
+e cresce o si riduce con il riquadro. Il televisore resta un mpv separato che
+copre lo schermo esterno, senza passare allo Space a schermo intero.
 Il processo non viene chiuso quando si spegne il monitor esterno: resta in pausa
 nel widget nascosto e, alla riaccensione, fa un solo salto alla posizione del
 brano. Il tono (Rubber Band, da -5 a +5) vive sul lettore che ha l'audio.
@@ -26,11 +26,12 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import QEvent, QObject, Qt, QTimer
 from PyQt6.QtGui import QScreen
 from PyQt6.QtWidgets import QApplication, QWidget
 
 import config
+from engines.mpv_lib import LibMpvClient
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +52,11 @@ _MACOS_ONTOP_LEVEL_ABOVE_MENU = 27
 _AUDIO_HELP_TIMEOUT_SEC = 2.0
 _MACOS_LIBS: dict[str, object] = {}
 _MACOS_CF_UTF8 = 0x08000100
-_MACOS_ANALOG_UIDS = {"BuiltInSpeakerDevice", "BuiltInHeadphoneDevice"}
+_MACOS_ANALOG_UIDS = {
+    "BuiltInSpeakerDevice",
+    "BuiltInHeadphoneDevice",
+    "BuiltInHeadphoneOutputDevice",
+}
 _AUDIO_REJECT = (
     "apple tv",
     "airplay",
@@ -320,6 +325,20 @@ def macos_default_output_id() -> int | None:
         return None
 
 
+def macos_device_is_analog(uid: str, name: str) -> bool:
+    """Vero se UID o nome CoreAudio sono il jack, le cuffie o gli altoparlanti interni."""
+    blob = _audio_blob(uid, name)
+    if "microphone" in blob or "microfono" in blob:
+        return False
+    if uid in _MACOS_ANALOG_UIDS:
+        return True
+    if _audio_rejected(uid, name):
+        return False
+    return any(token in blob for token in _AUDIO_JACK) or any(
+        token in blob for token in ("speaker", "speakers", "altoparlanti", "analog")
+    )
+
+
 def macos_analog_output_ids() -> set[int]:
     """Identificativi CoreAudio del jack analogico e degli altoparlanti interni."""
     if sys.platform != "darwin":
@@ -329,17 +348,7 @@ def macos_analog_output_ids() -> set[int]:
         for device_id in _macos_property_ids(1, "dev#"):
             uid = _macos_property_string(device_id, "uid ")
             name = _macos_property_string(device_id, "lnam")
-            blob = _audio_blob(uid, name)
-            if "microphone" in blob or "microfono" in blob:
-                continue
-            if uid in _MACOS_ANALOG_UIDS:
-                found.add(device_id)
-                continue
-            if _audio_rejected(uid, name):
-                continue
-            if any(token in blob for token in _AUDIO_JACK) or any(
-                token in blob for token in ("speaker", "speakers", "altoparlanti", "analog")
-            ):
+            if macos_device_is_analog(uid, name):
                 found.add(device_id)
     except (OSError, AttributeError, TypeError, ValueError) as exc:
         logger.warning("Elenco jack CoreAudio non leggibile: %s", exc)
@@ -565,6 +574,105 @@ def macos_ax_window_origin(pid: int) -> tuple[int, int] | None:
         return origin
     except (OSError, AttributeError, TypeError, ValueError) as exc:
         logger.warning("Origine finestra mpv non leggibile: %s", exc)
+        return None
+
+
+def macos_cg_window_bounds(pid: int) -> tuple[int, int, int, int] | None:
+    """Riquadro visibile della finestra mpv in punti. None se non c'è."""
+    if sys.platform != "darwin" or pid <= 0:
+        return None
+    try:
+        import ctypes
+        import ctypes.util
+
+        core_graphics = _MACOS_LIBS.get("coregraphics")
+        core_foundation = _macos_corefoundation()
+        if core_graphics is None:
+            core_graphics = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreGraphics"))
+            _MACOS_LIBS["coregraphics"] = core_graphics
+        if core_foundation is None:
+            return None
+
+        core_graphics.CGWindowListCopyWindowInfo.restype = ctypes.c_void_p
+        core_graphics.CGWindowListCopyWindowInfo.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+        core_foundation.CFArrayGetCount.restype = ctypes.c_long
+        core_foundation.CFArrayGetCount.argtypes = [ctypes.c_void_p]
+        core_foundation.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
+        core_foundation.CFArrayGetValueAtIndex.argtypes = [ctypes.c_void_p, ctypes.c_long]
+        core_foundation.CFDictionaryGetValue.restype = ctypes.c_void_p
+        core_foundation.CFDictionaryGetValue.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        core_foundation.CFStringCreateWithCString.restype = ctypes.c_void_p
+        core_foundation.CFStringCreateWithCString.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_char_p,
+            ctypes.c_uint32,
+        ]
+        core_foundation.CFNumberGetValue.restype = ctypes.c_bool
+        core_foundation.CFNumberGetValue.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_void_p,
+        ]
+        core_foundation.CFRelease.argtypes = [ctypes.c_void_p]
+
+        def cfstr(text: str):
+            return core_foundation.CFStringCreateWithCString(
+                None, text.encode("utf-8"), _MACOS_CF_UTF8
+            )
+
+        def number(ref) -> float | None:
+            if not ref:
+                return None
+            value = ctypes.c_double()
+            if core_foundation.CFNumberGetValue(ref, 13, ctypes.byref(value)):
+                return float(value.value)
+            return None
+
+        keys = {
+            name: cfstr(name)
+            for name in (
+                "kCGWindowOwnerPID",
+                "kCGWindowLayer",
+                "kCGWindowAlpha",
+                "kCGWindowBounds",
+                "X",
+                "Y",
+                "Width",
+                "Height",
+            )
+        }
+        windows = core_graphics.CGWindowListCopyWindowInfo(1, 0)
+        if not windows:
+            for key in keys.values():
+                core_foundation.CFRelease(key)
+            return None
+        found = None
+        count = int(core_foundation.CFArrayGetCount(windows))
+        for index in range(count):
+            item = core_foundation.CFArrayGetValueAtIndex(windows, index)
+            owner = number(core_foundation.CFDictionaryGetValue(item, keys["kCGWindowOwnerPID"]))
+            if owner is None or int(owner) != pid:
+                continue
+            alpha = number(core_foundation.CFDictionaryGetValue(item, keys["kCGWindowAlpha"]))
+            if alpha is not None and alpha <= 0:
+                continue
+            bounds_ref = core_foundation.CFDictionaryGetValue(item, keys["kCGWindowBounds"])
+            if not bounds_ref:
+                continue
+            x = number(core_foundation.CFDictionaryGetValue(bounds_ref, keys["X"]))
+            y = number(core_foundation.CFDictionaryGetValue(bounds_ref, keys["Y"]))
+            width = number(core_foundation.CFDictionaryGetValue(bounds_ref, keys["Width"]))
+            height = number(core_foundation.CFDictionaryGetValue(bounds_ref, keys["Height"]))
+            if None in (x, y, width, height):
+                continue
+            found = (int(round(x)), int(round(y)), int(round(width)), int(round(height)))
+            break
+        core_foundation.CFRelease(windows)
+        for key in keys.values():
+            core_foundation.CFRelease(key)
+        return found
+    except (OSError, AttributeError, TypeError, ValueError) as exc:
+        logger.warning("Riquadro finestra mpv non leggibile: %s", exc)
         return None
 
 
@@ -878,6 +986,49 @@ class _UnixIpc:
                 self._sock = None
 
 
+class _MacosPreviewTracker(QObject):
+    """Riallinea l'anteprima mpv quando la finestra o il riquadro cambiano."""
+
+    _WATCHED = {
+        QEvent.Type.Move,
+        QEvent.Type.Resize,
+        QEvent.Type.Show,
+        QEvent.Type.Hide,
+        QEvent.Type.WindowStateChange,
+        QEvent.Type.ParentChange,
+    }
+
+    def __init__(self, engine: "MpvEngine") -> None:
+        super().__init__()
+        self._engine = engine
+
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: ARG002
+        """Riallinea subito: il timer da solo lasciava l'anteprima alle vecchie coordinate."""
+        if event.type() in self._WATCHED:
+            self._engine._sync_macos_window()
+        return False
+
+
+class _InProcessProc:
+    """Segnaposto del lettore libmpv: stesso pid del programma, sempre vivo."""
+
+    def __init__(self) -> None:
+        self.pid = os.getpid()
+
+    def poll(self) -> int | None:
+        return None
+
+    def terminate(self) -> None:
+        return None
+
+    def kill(self) -> None:
+        return None
+
+    def wait(self, timeout: float | None = None) -> int:
+        del timeout
+        return 0
+
+
 class MpvEngine:
     """Lettore mpv embeddato in un widget Qt, oppure solo audio."""
 
@@ -901,8 +1052,10 @@ class MpvEngine:
         MpvEngine._role_seq += 1
         self._role = f"{role}-{MpvEngine._role_seq}"
         self._pipe_name = ipc_endpoint(self._role)
-        self._proc: subprocess.Popen[bytes] | None = None
-        self._pipe: _Pipe | _UnixIpc | None = None
+        self._proc: subprocess.Popen[bytes] | _InProcessProc | None = None
+        self._pipe: _Pipe | _UnixIpc | LibMpvClient | None = None
+        self._libmpv = False
+        self._macos_embed_tries = 0
         self._hwnd: int | None = None
         self._widget: QWidget | None = None
         self._path: str | None = None
@@ -913,6 +1066,7 @@ class MpvEngine:
         self._eof_sent = False
         self._stopped_at = 0.0
         self._semitones = 0
+        self._speed = config.TEMPO_DEFAULT_RATIO
         self._volume = 100
         self._muted = False
         self._leader: MpvEngine | None = None
@@ -942,6 +1096,8 @@ class MpvEngine:
         self._macos_place_timer.setInterval(config.MPV_UI_POSITION_MS)
         self._macos_place_timer.timeout.connect(self._sync_macos_window)
         self._macos_place_sig: tuple[object, ...] | None = None
+        self._macos_tracker = _MacosPreviewTracker(self)
+        self._macos_tracked: list[QObject] = []
         self._audio_device: str | None = None
         self._macos_default_output: int | None = None
         self._audio_unmute_after = 0.0
@@ -967,8 +1123,19 @@ class MpvEngine:
         widget.setAttribute(Qt.WidgetAttribute.WA_NativeWindow, True)
         widget.setAttribute(Qt.WidgetAttribute.WA_DontCreateNativeAncestors, True)
         hwnd = int(widget.winId())
+        if (
+            sys.platform == "darwin"
+            and not self._no_audio
+            and not widget.isVisible()
+            and self._macos_embed_tries < 40
+        ):
+            self._macos_embed_tries += 1
+            QTimer.singleShot(50, lambda: self.set_output_widget(widget))
+            return
         self._ensure_process(hwnd)
-        self._sync_macos_window()
+        if not self._libmpv:
+            self._install_macos_tracker(widget)
+            self._sync_macos_window()
 
     def set_position_callback(self, callback: Callable[[float], None] | None) -> None:
         self._position_callback = callback
@@ -1003,6 +1170,19 @@ class MpvEngine:
     def semitones(self) -> int:
         return self._semitones
 
+    def set_speed(self, ratio: float) -> bool:
+        """Imposta la velocità di riproduzione, fra TEMPO_MIN_RATIO e TEMPO_MAX_RATIO."""
+        target = max(config.TEMPO_MIN_RATIO, min(config.TEMPO_MAX_RATIO, float(ratio)))
+        self._speed = target
+        if self._pipe is None:
+            return True
+        reply = self._command("set_property", "speed", target)
+        return reply is not None and reply.get("error") in (None, "success")
+
+    def speed(self) -> float:
+        """Velocità corrente rispetto all'originale."""
+        return self._speed
+
     def load(
         self,
         path_or_url: str,
@@ -1013,6 +1193,12 @@ class MpvEngine:
         """Carica un file o uno stream. Il secondo schermo non ricarica lo stesso file."""
         if not path_or_url:
             return
+        if self._libmpv and self._widget is not None:
+            hwnd = int(self._widget.winId())
+            if hwnd != self._hwnd:
+                logger.info("libmpv wid aggiornato %s -> %s", self._hwnd, hwnd)
+                self._hwnd = hwnd
+                self._command("set_property", "wid", hwnd)
         self._ensure_process(self._hwnd)
         if not self._no_audio:
             self._command("set_property", "mute", True, timeout=1.5)
@@ -1032,6 +1218,10 @@ class MpvEngine:
         self._hold_until = time.monotonic() + 2.5
         self._drift_hits = 0
         self._reset_cache(start_time)
+        # Lo Skip nasconde il televisore con vid=no. Se il file parte ancora
+        # così, mpv --no-audio chiude subito: nessuna traccia selezionata.
+        if self._no_audio:
+            self._command("set_property", "vid", "auto")
         if same_file:
             logger.info(
                 "Secondo schermo già sul brano, salto a %.3f: %s",
@@ -1039,6 +1229,7 @@ class MpvEngine:
                 self._role,
             )
             self.seek(start_time)
+            self._apply_speed()
             if self._leader is not None and not self._drift_timer.isActive():
                 self._drift_timer.start()
             return
@@ -1052,8 +1243,11 @@ class MpvEngine:
         self._has_media = True
         self._paused = False
         self._command("set_property", "audio-files", [audio_url] if audio_url else [], timeout=1.5)
+        if audio_url:
+            logger.info("Audio esterno agganciato (%s)", self._role)
         if self._pitch:
             self._apply_pitch(timeout=1.5)
+        self._apply_speed()
         self._lock_analog_audio()
         self._command("set_property", "volume", self._volume, timeout=1.5)
         if self._leader is not None and not self._drift_timer.isActive():
@@ -1092,6 +1286,7 @@ class MpvEngine:
             self._drift_hits = 0
             self._drift_timer.stop()
             self._command("stop")
+            self._macos_place_sig = None
             self._sync_macos_window()
             return
         self._held = False
@@ -1148,6 +1343,10 @@ class MpvEngine:
     def is_playing(self) -> bool:
         return self._has_media and not self._paused and not self._held and not self._eof
 
+    def has_media(self) -> bool:
+        """True se un brano è caricato, anche in pausa."""
+        return self._has_media
+
     def shutdown(self) -> None:
         proc = self._proc
         pipe = self._pipe
@@ -1159,9 +1358,14 @@ class MpvEngine:
         self._position_timer.stop()
         self._drift_timer.stop()
         self._macos_place_timer.stop()
+        self._clear_macos_tracker()
         self._audio_lock_timer.stop()
         self._stop_audio_lock_thread()
         self._stop_poller()
+        if self._widget is not None:
+            detach = getattr(self._widget, "detach_mpv", None)
+            if callable(detach):
+                detach()
         if pipe is not None:
             try:
                 pipe.call("quit", timeout=0.3)
@@ -1174,7 +1378,8 @@ class MpvEngine:
                 proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
                 proc.kill()
-        if sys.platform != "win32":
+        self._libmpv = False
+        if sys.platform != "win32" and not isinstance(pipe, LibMpvClient):
             socket_path = Path(self._pipe_name)
             if socket_path.exists():
                 try:
@@ -1222,9 +1427,21 @@ class MpvEngine:
             self._pitch_filter_on = True
         return ok
 
+    def _apply_speed(self) -> None:
+        """Riapplica la velocità dopo un load, sul primario e sul clone TV."""
+        if self._pipe is None:
+            return
+        self._command("set_property", "speed", self._speed)
+
+    def _macos_apply_preview_lock(self) -> None:
+        """Tiene l'anteprima sul riquadro: geometria sullo schermo intero, niente drag."""
+        self._command("set_property", "macos-geometry-calculation", "whole")
+        self._command("set_property", "force-window-position", True)
+        self._command("set_property", "window-dragging", False)
+        self._command("set_property", "input-builtin-dragging", False)
+
     def _hide_macos_window(self) -> bool:
         """Nasconde la finestra mpv quando il widget non deve mostrare video."""
-        self._command("set_property", "fullscreen", False)
         width = 1
         if self._widget is not None:
             width = max(self._widget.width(), 1)
@@ -1234,11 +1451,25 @@ class MpvEngine:
                     width = max(screen.geometry().width(), width)
         if self._proc is None:
             return False
-        return macos_ax_hide_window(self._proc.pid, width)
+        # Su macOS la geometria IPC non sposta la finestra. Il televisore resta
+        # sullo Space normale: si toglie con Accessibilità, senza animazione.
+        if self._no_audio:
+            self._command("set_property", "vid", "no")
+            self._command("set_property", "fullscreen", False)
+            macos_ax_place_window(self._proc.pid, -8000, 0)
+            macos_ax_hide_window(self._proc.pid, width)
+            self._command("set_property", "geometry", "1920x1080+-8000+0")
+            macos_ax_place_window(self._proc.pid, -8000, 0)
+            return True
+        self._command("set_property", "fullscreen", False)
+        macos_ax_hide_window(self._proc.pid, width)
+        self._macos_apply_preview_lock()
+        self._command("set_property", "geometry", "2x2+-8000+0")
+        return True
 
     def _sync_macos_window(self) -> None:
         """Allinea la finestra mpv al widget: su questo mpv --wid non incorpora il video."""
-        if sys.platform != "darwin" or self._no_video or self._pipe is None:
+        if self._libmpv or sys.platform != "darwin" or self._no_video or self._pipe is None:
             return
         widget = self._widget
         host_hidden = widget is None or widget.window().isMinimized()
@@ -1267,8 +1498,6 @@ class MpvEngine:
             if signature == self._macos_place_sig and not minimized and on_screen:
                 return
             self._macos_cover_screen(screen, geometry)
-            if self._proc is not None:
-                macos_ax_place_window(self._proc.pid, geo.x(), geo.y())
             if self._macos_window_on_screen(screen):
                 self._macos_place_sig = signature
             else:
@@ -1284,27 +1513,66 @@ class MpvEngine:
             scale,
         )
         signature = ("geometry", geometry, top_left.x(), top_left.y())
-        if signature == self._macos_place_sig and not minimized:
+        drifted = self._macos_preview_drifted(
+            top_left.x(),
+            top_left.y(),
+            max(widget.width(), 1),
+            max(widget.height(), 1),
+        )
+        if signature == self._macos_place_sig and not minimized and not drifted:
             return
+        screen = widget.screen()
+        self._macos_apply_preview_lock()
         self._command("set_property", "window-minimized", False)
         self._command("set_property", "border", False)
         self._command("set_property", "ontop", True)
         self._command("set_property", "fullscreen", False)
+        if screen is not None:
+            self._command("set_property", "screen", self._macos_screen_index(screen))
         self._command("set_property", "geometry", geometry)
-        placed = True
         if self._proc is not None:
-            placed = macos_ax_place_window(self._proc.pid, top_left.x(), top_left.y())
-            if not placed:
-                logger.warning(
-                    "Anteprima mpv non spostata su %s,%s (%s)",
-                    top_left.x(),
-                    top_left.y(),
-                    self._role,
-                )
-        if placed:
-            self._macos_place_sig = signature
-        else:
-            self._macos_place_sig = None
+            macos_ax_place_window(self._proc.pid, top_left.x(), top_left.y())
+        self._macos_place_sig = signature
+
+    def _macos_preview_drifted(self, x: int, y: int, width: int, height: int) -> bool:
+        """True se la finestra mpv non è più sul riquadro Qt."""
+        if self._proc is None:
+            return False
+        bounds = macos_cg_window_bounds(self._proc.pid)
+        if bounds is None:
+            origin = macos_ax_window_origin(self._proc.pid)
+            if origin is None:
+                return False
+            return abs(origin[0] - x) > 2 or abs(origin[1] - y) > 2
+        bx, by, bw, bh = bounds
+        return (
+            abs(bx - x) > 2
+            or abs(by - y) > 2
+            or abs(bw - width) > 2
+            or abs(bh - height) > 2
+        )
+
+    def _install_macos_tracker(self, widget: QWidget) -> None:
+        """Ascolta spostamenti e resize della finestra ospite e del riquadro."""
+        if sys.platform != "darwin" or self._no_video or self._no_audio:
+            return
+        self._clear_macos_tracker()
+        targets: list[QObject] = [widget]
+        host = widget.window()
+        if host is not None and host is not widget:
+            targets.append(host)
+        for target in targets:
+            target.installEventFilter(self._macos_tracker)
+            self._macos_tracked.append(target)
+
+    def _clear_macos_tracker(self) -> None:
+        """Toglie i filtri evento dell'anteprima macOS."""
+        for target in self._macos_tracked:
+            try:
+                target.removeEventFilter(self._macos_tracker)
+            except RuntimeError:
+                logger.warning("Filtro anteprima macOS già rimosso")
+        self._macos_tracked = []
 
     def _macos_window_on_screen(self, screen: QScreen) -> bool:
         """True se la finestra mpv è già sullo schermo Qt indicato."""
@@ -1314,11 +1582,14 @@ class MpvEngine:
             return False
         if not any(target in str(name) for name in names):
             return False
+        if self._get("fullscreen") is True:
+            return True
         if self._proc is None:
             return False
         origin = macos_ax_window_origin(self._proc.pid)
         if origin is None:
-            return False
+            # Accessibilità assente nel pacchetto: la geometria whole basta.
+            return True
         geo = screen.geometry()
         # La menu bar può spostare l'origine di circa 30 punti.
         return abs(origin[0] - geo.x()) <= 40 and abs(origin[1] - geo.y()) <= 40
@@ -1336,23 +1607,64 @@ class MpvEngine:
             return 0
 
     def _macos_cover_screen(self, screen: QScreen, geometry: str) -> None:
-        """Copre lo schermo Qt con la finestra mpv, senza fullscreen Cocoa.
+        """Copre lo schermo Qt indicato senza lo Space a schermo intero.
 
-        La geometria IPC cambia la misura. La posizione sul televisore
-        la sistema Accessibilita, perche dopo uno stop la finestra puo
-        rinascere oltre il bordo destro.
+        Prima la finestra nasce sul televisore. Lo schermo intero nativo
+        sposterebbe il TV su un altro Space e, allo stop, scoprirebbe il desktop.
+        `geometry` resta per il log.
         """
         index = self._macos_screen_index(screen)
+        logger.debug("Copertura schermo %s geometry=%s", screen.name(), geometry)
         self._command("set_property", "window-minimized", False)
-        self._command("set_property", "fullscreen", False)
         self._command("set_property", "border", False)
         self._command("set_property", "ontop", True)
-        # Sopra la menu bar (24) e le icone di stato (25).
         self._command("set_property", "ontop-level", _MACOS_ONTOP_LEVEL_ABOVE_MENU)
-        self._command("set_property", "screen", index)
-        self._command("set_property", "geometry", geometry)
+        self._command("set_property", "window-dragging", False)
+        self._command("set_property", "macos-geometry-calculation", "whole")
+        self._command("set_property", "force-window-position", True)
+        self._command("set_property", "fullscreen", False)
+        # Origine globale dello schermo Qt. Non unire +0+0 a screen: mpv
+        # riporta la finestra sul Mac. Non unire l'origine globale a --screen
+        # in avvio: raddoppia e porta la finestra oltre il televisore.
+        geo = screen.geometry()
+        self._command(
+            "set_property",
+            "geometry",
+            f"{geo.width()}x{geo.height()}+{geo.x()}+{geo.y()}",
+        )
+        if self._proc is not None:
+            macos_ax_place_window(self._proc.pid, geo.x(), geo.y())
+        names = self._get("display-names")
+        if not (
+            isinstance(names, list)
+            and screen.name()
+            and any(screen.name() in str(name) for name in names)
+        ):
+            self._command("set_property", "screen", index)
+            names = self._get("display-names")
+        target = screen.name()
+        on_target = (
+            isinstance(names, list) and bool(target) and any(target in str(name) for name in names)
+        )
+        if not on_target and self._proc is not None:
+            origin = macos_ax_window_origin(self._proc.pid)
+            if origin is not None:
+                on_target = abs(origin[0] - geo.x()) <= 40 and abs(origin[1] - geo.y()) <= 40
+        if not on_target:
+            return
+        self._command("set_property", "fullscreen", False)
+        if self._proc is not None:
+            macos_ax_place_window(self._proc.pid, geo.x(), geo.y())
 
     def _ensure_process(self, hwnd: int | None) -> None:
+        if (
+            sys.platform == "darwin"
+            and not self._no_video
+            and not self._no_audio
+            and hwnd
+        ):
+            self._ensure_libmpv(hwnd)
+            return
         if self._proc is not None and self._proc.poll() is None:
             if hwnd and hwnd != self._hwnd:
                 self._hwnd = hwnd
@@ -1411,9 +1723,14 @@ class MpvEngine:
                 if not self._no_audio and self._widget is not None:
                     top_left = self._widget.mapToGlobal(self._widget.rect().topLeft())
                     scale = float(self._widget.devicePixelRatioF())
+                    preview_screen = self._widget.screen()
                     video_args.extend(
                         [
                             "--no-border",
+                            "--macos-geometry-calculation=whole",
+                            "--force-window-position=yes",
+                            "--window-dragging=no",
+                            "--input-builtin-dragging=no",
                             "--geometry="
                             + macos_mpv_geometry(
                                 top_left.x(),
@@ -1424,6 +1741,8 @@ class MpvEngine:
                             ),
                         ]
                     )
+                    if preview_screen is not None:
+                        video_args.append(f"--screen={self._macos_screen_index(preview_screen)}")
             else:
                 video_args = ["--vo=gpu", f"--hwdec={hwdec}", f"--wid={hwnd}"]
             if sys.platform == "win32":
@@ -1436,9 +1755,13 @@ class MpvEngine:
                     video_args.extend(
                         [
                             "--fs=no",
+                            f"--fs-screen={self._macos_screen_index(screen)}",
                             f"--screen={self._macos_screen_index(screen)}",
+                            "--macos-geometry-calculation=whole",
+                            "--force-window-position=yes",
                             "--no-border",
                             "--ontop",
+                            "--window-dragging=no",
                             f"--ontop-level={_MACOS_ONTOP_LEVEL_ABOVE_MENU}",
                         ]
                     )
@@ -1490,6 +1813,79 @@ class MpvEngine:
             self._audio_lock_timer.start()
             self._start_audio_lock_thread()
         logger.info("mpv avviato, ruolo %s", self._role)
+
+    def _ensure_libmpv(self, hwnd: int) -> None:
+        """Anteprima macOS: libmpv nello stesso processo, video nel widget Qt."""
+        if self._libmpv and self._pipe is not None and self._proc is not None:
+            if hwnd != self._hwnd:
+                self._hwnd = hwnd
+                self._command("set_property", "wid", hwnd)
+            if not self._audio_lock_thread or not self._audio_lock_thread.is_alive():
+                self._lock_analog_audio()
+                self._start_audio_lock_thread()
+            return
+        self._stop_poller()
+        self._stop_audio_lock_thread()
+        if self._pipe is not None:
+            self._pipe.close()
+            self._pipe = None
+        hwdec = "no" if self._hwdec_no else "auto"
+        log_dir = config.LOG_PATH.parent
+        log_dir.mkdir(exist_ok=True)
+        options: dict[str, object] = {
+            "idle": "yes",
+            "keep-open": "yes",
+            "force-window": "no",
+            "log-file": str(log_dir / f"mpv-{self._role}.log"),
+            "msg-level": "all=warn",
+            "input-default-bindings": "no",
+            "input-vo-keyboard": "no",
+            "osc": "no",
+            "osd-level": "0",
+            "ytdl": "no",
+            "user-agent": "Mozilla/5.0",
+            "referrer": "https://www.youtube.com/",
+            "vo": "libmpv",
+            "hwdec": hwdec,
+            "volume": self._volume,
+            "audio-buffer": config.MPV_AUDIO_BUFFER_SEC,
+            "audio-fallback-to-null": "yes",
+            "ao": "coreaudio",
+            "mute": "yes",
+        }
+        chosen = analog_jack_device(list_mpv_audio_devices())
+        self._audio_device = chosen
+        if chosen is None:
+            self._audio_forced_mute = True
+            logger.error("Nessun jack analogico: audio muto, non uso TV né altre uscite")
+        else:
+            self._audio_forced_mute = False
+            options["audio-device"] = chosen
+            logger.info("Uscita audio analogica: %s", chosen)
+        pitch = self._filter() if self._pitch else ""
+        self._pitch_filter_on = bool(pitch)
+        if pitch:
+            options["af"] = pitch
+        client = LibMpvClient()
+        logger.info(
+            "libmpv wid=%s widget=%sx%s visibile=%s",
+            hwnd,
+            self._widget.width() if self._widget is not None else 0,
+            self._widget.height() if self._widget is not None else 0,
+            bool(self._widget is not None and self._widget.isVisible()),
+        )
+        client.start(options)
+        attach = getattr(self._widget, "attach_mpv", None)
+        if callable(attach):
+            attach(client)
+        self._pipe = client
+        self._proc = _InProcessProc()
+        self._hwnd = hwnd
+        self._libmpv = True
+        self._observe_properties()
+        self._start_poller()
+        self._start_audio_lock_thread()
+        logger.info("libmpv incorporato nel widget, ruolo %s", self._role)
 
     def _analog_audio_args(self) -> list[str]:
         """Argomenti mpv che fissano l'audio sul jack analogico, mai sul TV."""
@@ -1556,6 +1952,8 @@ class MpvEngine:
 
     def _lock_analog_audio(self) -> None:
         """Riporta l'audio sul jack se mpv o il sistema provano a spostarlo."""
+        if self._libmpv and threading.current_thread() is threading.main_thread():
+            return
         self._apply_analog_lock(refresh_devices=True)
 
     def _macos_route_state(self) -> str:
@@ -1567,8 +1965,14 @@ class MpvEngine:
         analog = macos_analog_output_ids()
         if not analog:
             return "wrong"
-        outputs = macos_process_output_ids(self._proc.pid)
+        pid = os.getpid() if self._libmpv else self._proc.pid
+        outputs = macos_process_output_ids(pid)
         if not outputs:
+            # A muto CoreAudio spesso non elenca ancora il flusso: se l'uscita
+            # predefinita è già il jack, si può togliere il mute.
+            default_id = macos_default_output_id()
+            if default_id is not None and default_id in analog:
+                return "ok"
             return "unknown"
         if all(device_id in analog for device_id in outputs):
             return "ok"
@@ -1586,6 +1990,8 @@ class MpvEngine:
     def _apply_analog_lock(self, refresh_devices: bool) -> None:
         """Tiene mpv sul jack. Il controllo rapido non rilegge l'elenco dispositivi."""
         if self._no_audio or self._pipe is None:
+            return
+        if self._libmpv and threading.current_thread() is threading.main_thread():
             return
         with self._audio_lock_guard:
             if refresh_devices or not self._audio_device:
@@ -1613,7 +2019,8 @@ class MpvEngine:
             route_state = self._macos_route_state()
             route_ok = route_state == "ok" or (route_state == "unknown" and not self.is_playing())
             if route_state == "wrong" or (route_state == "unknown" and self.is_playing()):
-                self._command("set_property", "mute", True)
+                if self._get("mute") is not True:
+                    self._command("set_property", "mute", True)
             rebind_due = time.monotonic() - self._audio_rebind_at >= config.MPV_COMMAND_TIMEOUT_SEC
             if current != chosen or default_changed or (route_state == "wrong" and rebind_due):
                 self._command("set_property", "mute", True)

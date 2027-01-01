@@ -24,7 +24,9 @@ CREATE TABLE IF NOT EXISTS playlist_tracks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     playlist_id INTEGER REFERENCES playlists(id),
     track_id INTEGER REFERENCES tracks(id),
-    position INTEGER NOT NULL
+    position INTEGER NOT NULL,
+    pitch_offset INTEGER DEFAULT 0,
+    tempo_ratio REAL DEFAULT 1.0
 );
 CREATE TABLE IF NOT EXISTS sessions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -42,6 +44,7 @@ CREATE TABLE IF NOT EXISTS queue (
     status TEXT DEFAULT 'waiting' CHECK(status IN ('waiting','playing','done','skipped')),
     pitch_offset INTEGER DEFAULT 0,
     tempo_ratio REAL DEFAULT 1.0,
+    playlist_id INTEGER,
     requested_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS download_log (

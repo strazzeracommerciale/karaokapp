@@ -6,6 +6,8 @@ from pathlib import Path
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
+import config
+
 logger = logging.getLogger(__name__)
 
 
@@ -44,14 +46,51 @@ class QueueService(QObject):
             "SELECT COALESCE(MAX(position), 0) FROM queue WHERE session_id = ?",
             (self._session_id,),
         ).fetchone()[0]
+        playlist_id = track.get("playlist_id")
+        if playlist_id is None:
+            pitch_offset = 0
+            tempo_ratio = 1.0
+        else:
+            pitch_offset = max(
+                config.PITCH_MIN_SEMITONES,
+                min(config.PITCH_MAX_SEMITONES, int(track.get("pitch_offset") or 0)),
+            )
+            tempo_ratio = max(
+                config.TEMPO_MIN_RATIO,
+                min(config.TEMPO_MAX_RATIO, float(track.get("tempo_ratio") or 1.0)),
+            )
         with self._conn:
             self._conn.execute(
-                """INSERT INTO queue (session_id, track_id, singer_name, position)
-                   VALUES (?, ?, ?, ?)""",
-                (self._session_id, track_id, singer_name, max_pos + 1),
+                """INSERT INTO queue
+                   (session_id, track_id, singer_name, position,
+                    pitch_offset, tempo_ratio, playlist_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    self._session_id,
+                    track_id,
+                    singer_name,
+                    max_pos + 1,
+                    pitch_offset,
+                    tempo_ratio,
+                    playlist_id,
+                ),
             )
         self._emit_queue_updated()
         logger.info("Aggiunto in coda: %s (%s)", track.get("title"), singer_name)
+
+    def update_playback(
+        self,
+        queue_id: int,
+        pitch_offset: int,
+        tempo_ratio: float,
+    ) -> None:
+        """Aggiorna tono e velocità dell'elemento in coda."""
+        with self._conn:
+            self._conn.execute(
+                """UPDATE queue SET pitch_offset = ?, tempo_ratio = ?
+                   WHERE id = ? AND session_id = ?""",
+                (int(pitch_offset), float(tempo_ratio), queue_id, self._session_id),
+            )
 
     def remove(self, queue_id: int) -> None:
         """Rimuove un elemento dalla coda."""
@@ -186,7 +225,8 @@ class QueueService(QObject):
         """Restituisce la coda ordinata per position."""
         rows = self._conn.execute(
             """SELECT q.id AS queue_id, q.singer_name, q.position, q.status,
-                      q.pitch_offset, q.tempo_ratio, t.id, t.title, t.artist,
+                      q.pitch_offset, q.tempo_ratio, q.playlist_id,
+                      t.id, t.title, t.artist,
                       t.local_path, t.youtube_id, t.source, t.duration_sec,
                       t.start_offset_sec, t.track_type
                FROM queue q
@@ -201,7 +241,8 @@ class QueueService(QObject):
         """Restituisce l'elemento attualmente in riproduzione."""
         row = self._conn.execute(
             """SELECT q.id AS queue_id, q.singer_name, q.position, q.status,
-                      q.pitch_offset, q.tempo_ratio, t.id, t.title, t.artist,
+                      q.pitch_offset, q.tempo_ratio, q.playlist_id,
+                      t.id, t.title, t.artist,
                       t.local_path, t.youtube_id, t.source, t.duration_sec,
                       t.start_offset_sec, t.track_type
                FROM queue q
@@ -288,6 +329,7 @@ class QueueService(QObject):
             "status": row["status"],
             "pitch_offset": row["pitch_offset"],
             "tempo_ratio": row["tempo_ratio"],
+            "playlist_id": row["playlist_id"] if "playlist_id" in keys else None,
             "id": row["id"],
             "title": row["title"],
             "artist": row["artist"],

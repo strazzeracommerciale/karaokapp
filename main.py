@@ -6,7 +6,13 @@ import sys
 import traceback
 from pathlib import Path
 
+if sys.platform == "darwin":
+    from engines.mpv_lib import reexec_with_mpv_libs
+
+    reexec_with_mpv_libs()
+
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
+from PyQt6.QtGui import QSurfaceFormat
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 import config
@@ -320,6 +326,16 @@ def _verify_standalone_bundle() -> str | None:
     )
 
 
+def _prepare_macos_opengl() -> None:
+    """Su macOS il renderer libmpv usa OpenGL 3.2 core nel widget Qt."""
+    if sys.platform != "darwin":
+        return
+    gl_format = QSurfaceFormat()
+    gl_format.setVersion(3, 2)
+    gl_format.setProfile(QSurfaceFormat.OpenGLContextProfile.CoreProfile)
+    QSurfaceFormat.setDefaultFormat(gl_format)
+
+
 def main() -> int:
     """Avvia l'applicazione KaraokeManager."""
     args = _parse_args()
@@ -341,12 +357,14 @@ def main() -> int:
     bundle_error = _verify_standalone_bundle()
     if bundle_error:
         logger.error("Bundle incompleto:\n%s", bundle_error)
+        _prepare_macos_opengl()
         app = QApplication(sys.argv)
         QMessageBox.critical(
             None, "KaraokeManager — installazione incompleta", bundle_error
         )
         return 1
 
+    _prepare_macos_opengl()
     app = QApplication(sys.argv)
 
     skin_service = SkinService()

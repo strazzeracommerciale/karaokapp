@@ -51,6 +51,10 @@ class PlayerWidget(QWidget):
 
     pitch_reset_requested = pyqtSignal()
 
+    speed_delta_requested = pyqtSignal(int)
+
+    speed_reset_requested = pyqtSignal()
+
 
 
     def __init__(self) -> None:
@@ -297,6 +301,10 @@ class PlayerWidget(QWidget):
 
         self._set_start_btn.setEnabled(False)
 
+        self.set_pitch_label(0)
+
+        self.set_speed_label(1.0)
+
     def set_stage_mode(self, enabled: bool) -> None:
         """Nella skin Plancia mostra il tempo e il Play come comando principale."""
         self._time_label.setVisible(bool(enabled))
@@ -347,5 +355,39 @@ class PlayerWidget(QWidget):
         sign = "+" if steps > 0 else ""
         unit = "semitono" if abs(steps) == 1 else "semitoni"
         label.setText(f"{sign}{steps}  {unit}")
+
+    def enable_speed_controls(self) -> None:
+        """Aggiunge i pulsanti della velocità, a passi intorno al 100%."""
+        if getattr(self, "_speed_label", None) is not None:
+            return
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        row.addWidget(QLabel("Velocità"))
+        down = QPushButton("−")
+        up = QPushButton("+")
+        home = QPushButton("Originale")
+        for button in (down, up):
+            button.setFixedWidth(40)
+        down.clicked.connect(lambda: self.speed_delta_requested.emit(-1))
+        up.clicked.connect(lambda: self.speed_delta_requested.emit(1))
+        home.clicked.connect(self.speed_reset_requested.emit)
+        self._speed_label = QLabel("100%")
+        self._speed_label.setMinimumWidth(140)
+        row.addWidget(down)
+        row.addWidget(self._speed_label)
+        row.addWidget(up)
+        row.addWidget(home)
+        row.addStretch(1)
+        layout = self.layout()
+        if layout is not None:
+            layout.addLayout(row)
+
+    def set_speed_label(self, ratio: float) -> None:
+        """Mostra la velocità corrente in percentuale."""
+        label = getattr(self, "_speed_label", None)
+        if label is None:
+            return
+        percent = int(round(float(ratio) * 100))
+        label.setText(f"{percent}%")
 
 

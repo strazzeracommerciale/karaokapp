@@ -202,6 +202,29 @@ def test_preview_shortcut_works_while_search_focused() -> None:
     window.close()
 
 
+def test_space_starts_pending_track_while_search_focused() -> None:
+    """Con un brano in attesa di Play, Spazio parte anche se Cerca ha il fuoco."""
+    from PyQt6.QtCore import QEvent
+    from PyQt6.QtGui import QKeyEvent
+
+    window = _make_window()
+    flow = window._karaoke_flow
+    assert flow is not None
+    started: list[dict] = []
+    flow.play_pause = lambda: started.append({"ok": True})  # type: ignore[method-assign]
+    flow._pending_track = {"title": "Albachiara"}
+    window._search_input.setFocus()
+    _app.processEvents()
+
+    event = QKeyEvent(
+        QEvent.Type.KeyPress, Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier
+    )
+    QApplication.sendEvent(window, event)
+    _app.processEvents()
+    assert started, "Spazio deve avviare il brano annunciato"
+    window.close()
+
+
 def test_vlc_resize_callback_invoked() -> None:
     """Il widget video propaga il resize al callback VLC (debounced)."""
     window = _make_window()
@@ -292,6 +315,7 @@ def _run_all() -> None:
         test_f11_maximizes_preview,
         test_preview_shortcuts_without_f11,
         test_preview_shortcut_works_while_search_focused,
+        test_space_starts_pending_track_while_search_focused,
         test_vlc_resize_callback_invoked,
         test_theme_switch_light_and_dark,
         test_menu_bar_file_view_help,
